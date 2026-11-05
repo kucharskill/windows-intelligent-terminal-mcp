@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { createServer } from '../src/server.js';
+
+async function fixture(t) {
+  const calls = [];
+  const terminal = new Proxy({ mode: 'user' }, { get: (object, key) => key in object ? object[key] : async values => { calls.push({ key, values }); return { ok: true }; } });
+  const server = createServer(terminal);
+  const client = new Client({ name: 'contract-test', version: '1' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => { await client.close(); await server.close(); });
+  return { client, calls };
+}
+
+test('MCP rejects missing target, bad GUID, NUL, oversized text and unknown keys before mutation', async t => {
+  const { client, calls } = await fixture(t);
+  const session_id = '11111111-2222-4333-8444-555555555555';
+  for (const [name, args] of [
+    ['send_text', { text: 'echo wrong pane', enter: true }],
+    ['close_pane', { session_id: 'active' }],
+    ['send_text', { session_id, text: 'a\0b' }],
+    ['send_text', { session_id, text: 'a'.repeat(12001) }],
+    ['send_keys', { session_id, keys: ['Ctrl+Shift+T'] }],
+    ['create_tab', { command: 'cmd.exe' }],
+  ]) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, name);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('literal text and explicit submission survive MCP validation unchanged', async t => {
+  const { client, calls } = await fixture(t);
+  const text = 'Zażółć 😀 "quoted" & | % ^ Enter Tab C-c --flag\nnext';
+  const result = await client.callTool({ name: 'send_text', arguments: { session_id: '11111111-2222-4333-8444-555555555555', text, enter: true } });
+  assert(!result.isError);
+  assert.equal(calls[0].values.text, text);
+  assert.equal(calls[0].values.enter, true);
+});

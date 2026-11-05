@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createTerminal } from '../src/terminal.js';
+
+const installed = { elevated: false, installation: { version: 'test', wtcli: process.execPath }, processes: [] };
+const active = { ...installed, processes: [{ pid: 1, identified: true, elevated: false }] };
+
+test('empty user list does not launch CLI even when only admin Terminal is running', async () => {
+  let launches = 0;
+  const system = { ...installed, processes: [{ pid: 2, identified: true, elevated: true }] };
+  const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { launches++; } });
+  const result = await terminal.listWindows();
+  assert.deepEqual(result.windows, []);
+  assert.equal(result.needs_uac, true);
+  assert.equal(launches, 0);
+  await assert.rejects(terminal.createTab({ window_id: 1 }), /Brak działającego terminala/);
+  assert.equal(launches, 0);
+});
+
+test('unknown privilege is reported rather than treated as a dead process', async () => {
+  let launches = 0;
+  const system = { ...installed, processes: [{ pid: 2, identified: false, elevated: null }] };
+  const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { launches++; } });
+  await assert.rejects(terminal.listWindows(), /Nie można ustalić dostępności/);
+  assert.equal(launches, 0);
+});
+
+test('mutating timeout does not retry and reports uncertain outcome', async () => {
+  let launches = 0;
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async () => { launches++; throw Object.assign(new Error('timeout'), { killed: true }); } });
+  await assert.rejects(terminal.sendText({ session_id: 'test', text: 'echo once', enter: true }), /Nie ponawiaj automatycznie/);
+  assert.equal(launches, 1);
+});
+
+test('text is one raw argument, not shell-evaluated or translated to key names', async () => {
+  const calls = [];
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (...args) => { calls.push(args); return { stdout: '{"ok":true}' }; } });
+  const text = '--flag "cytat" & | % ^ Zażółć 😀 Enter Tab C-c\nnext';
+  await terminal.sendText({ session_id: 'test', text, enter: true });
+  assert.deepEqual(calls[0][1], ['--json', 'send-keys', '-t', 'test', '--raw', '--', text + '\r']);
+  assert.equal(calls[0][2].shell, undefined);
+  assert.equal(calls[0][2].encoding, 'utf8');
+});
+
+test('doctor reports missing installation without invoking CLI', async () => {
+  const system = { elevated: false, installation: null, processes: [] };
+  const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { throw new Error('must not run'); } });
+  const report = await terminal.doctor();
+  assert.equal(report.connected, false);
+  assert.equal(report.installation, null);
+  assert.match(report.notes[0], /Zainstaluj/);
+});
+
+test('compound tree uses one OS snapshot and explicit IDs for every tab/pane', async () => {
+  let inspections = 0;
+  const calls = [];
+  const terminal = createTerminal(active, { inspect: async () => { inspections++; return active; }, execute: async (_, args) => {
+    calls.push(args);
+    const value = args[1] === 'list-windows' ? { windows: [{ window_id: 1 }, { window_id: 2 }] }
+      : args[1] === 'list-tabs' ? { tabs: [{ window_id: Number(args[3]), tab_id: 0 }] }
+        : { panes: [{ session_id: 'test' }] };
+    return { stdout: JSON.stringify(value) };
+  } });
+  const tree = await terminal.listTerminals();
+  assert.equal(tree.windows.length, 2);
+  assert.equal(inspections, 1);
+  assert(calls.some(args => args.join(' ') === '--json list-panes -w 2 -t 0'));
+});
+
+test('concurrent writes retain request order even when OS inspection is asynchronous', async () => {
+  let inspected = 0;
+  const sent = [];
+  const terminal = createTerminal(active, { inspect: async () => {
+    if (inspected++ === 0) await new Promise(resolve => setTimeout(resolve, 20));
+    return active;
+  }, execute: async (_, args) => { sent.push(args.at(-1)); return { stdout: '{"ok":true}' }; } });
+  await Promise.all([
+    terminal.sendText({ session_id: 'test', text: 'first' }),
+    terminal.sendText({ session_id: 'test', text: 'second' }),
+  ]);
+  assert.deepEqual(sent, ['first', 'second']);
+});
+
+test('shutdown aborts an active CLI child instead of leaving it behind', async () => {
+  let started;
+  const ready = new Promise(resolve => { started = resolve; });
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args, { signal }) => {
+    started();
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }));
+  } });
+  const operation = terminal.readPane({ session_id: 'test' });
+  await ready;
+  terminal.close();
+  await assert.rejects(operation, /anulowana/);
+});

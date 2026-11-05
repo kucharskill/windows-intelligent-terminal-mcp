@@ -1,25 +1,142 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { access } from 'node:fs/promises';
 
 const run = promisify(execFile);
-// Release CLSID, verified against the installed package manifest.
+const inspectScript = fileURLToPath(new URL('../scripts/inspect-terminal.ps1', import.meta.url));
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
 
-export async function listWindows() {
-  try {
-    const { stdout } = await run('wtcli.exe', ['--json', 'list-windows'], {
-      windowsHide: true,
-      timeout: 15000,
-      maxBuffer: 1024 * 1024,
-      env: { ...process.env, WT_COM_CLSID: releaseClsid },
-    });
-    const result = JSON.parse(stdout);
-    if (!Array.isArray(result.windows)) throw new Error('Invalid window list from wtcli.');
-    return result;
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      throw new Error('Nie znaleziono wtcli.exe. Sprawdź instalację Intelligent Terminal i alias aplikacji.');
-    }
-    throw new Error(error.stderr?.trim() || error.message, { cause: error });
+export async function inspectSystem(signal) {
+  const { stdout } = await run('powershell.exe', ['-NoLogo', '-NoProfile', '-File', inspectScript], {
+    encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024, signal,
+  });
+  return JSON.parse(stdout.replace(/^\uFEFF/, ''));
+}
+
+export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run } = {}) {
+  const mode = initialSystem.elevated ? 'admin' : 'user';
+  const shutdown = new AbortController();
+  const timeoutMs = 15000;
+  async function inspect(signal) {
+    return inspectOS(signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal);
   }
+  function availability(system) {
+    if (!system.installation) throw new Error('Nie zainstalowano Microsoft Intelligent Terminal.');
+    return {
+      active: system.processes.some(p => p.identified && p.elevated === (mode === 'admin')),
+      unknown: system.processes.some(p => !p.identified || p.elevated === null),
+    };
+  }
+  async function cli(args, { signal, mutation = false, system } = {}) {
+    system ??= await inspect(signal);
+    const state = availability(system);
+    if (!state.active) {
+      const detail = state.unknown ? 'Nie można ustalić dostępności części procesów.' : 'Brak działającego terminala na tym poziomie uprawnień.';
+      throw new Error(`${detail} Tryb MCP: ${mode}. Uruchom Intelligent Terminal w tym trybie.`);
+    }
+    try {
+      const { stdout } = await execute(system.installation.wtcli, ['--json', ...args], {
+        encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024,
+        signal: signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal,
+        env: { ...process.env, WT_COM_CLSID: releaseClsid },
+      });
+      return JSON.parse(stdout.replace(/^\uFEFF/, ''));
+    } catch (error) {
+      const uncertain = mutation ? ' Nie ponawiaj automatycznie operacji: mogła już zostać wykonana.' : '';
+      if (error.name === 'AbortError') throw new Error(`Operacja anulowana.${uncertain}`);
+      if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error(`Odpowiedź CLI przekroczyła limit 8 MiB.${uncertain}`);
+      if (error.killed || error.code === 'ETIMEDOUT') throw new Error(`Przekroczono limit ${timeoutMs / 1000} s.${uncertain}`);
+      throw new Error(`wtcli: ${error.stderr?.trim() || error.message}.${uncertain}`, { cause: error });
+    }
+  }
+  async function listWindows(options) {
+    const system = options?.system ?? await inspect(options?.signal);
+    const state = availability(system);
+    const needs_uac = mode === 'user' && system.processes.some(p => p.identified && p.elevated === true);
+    const connection = { mode, needs_uac, ...(needs_uac ? { admin_launcher: { command: process.execPath,
+      args: [fileURLToPath(new URL('./index.js', import.meta.url)), '--admin'] } } : {}) };
+    if (!state.active && !state.unknown) return { ...connection, windows: [] };
+    const result = await cli(['list-windows'], options);
+    if (!Array.isArray(result.windows)) throw new Error('Niepoprawna lista okien z wtcli.');
+    return { ...connection, ...result };
+  }
+  async function listTabs({ window_id } = {}, options) {
+    if (window_id !== undefined) return { mode, ...await cli(['list-tabs', '-w', String(window_id)], options) };
+    const { windows } = await listWindows(options);
+    const tabs = [];
+    for (const window of windows) tabs.push(...(await cli(['list-tabs', '-w', String(window.window_id)], options)).tabs);
+    return { mode, tabs };
+  }
+  async function listPanes({ window_id, tab_id } = {}, options) {
+    if (tab_id !== undefined && window_id === undefined) throw new Error('tab_id wymaga window_id.');
+    const tabs = tab_id === undefined ? (await listTabs({ window_id }, options)).tabs : [{ window_id, tab_id }];
+    const panes = [];
+    for (const tab of tabs) panes.push(...(await cli(['list-panes', '-w', String(tab.window_id), '-t', String(tab.tab_id)], options)).panes);
+    return { mode, panes };
+  }
+  async function doctor(_, options) {
+    const system = options?.system ?? await inspect(options?.signal);
+    const report = { mode, pid: process.pid, node: process.version, installation: system.installation,
+      processes: system.processes, connected: false, cli_available: false, needs_uac: false,
+      startup_hook_required: false, notes: [] };
+    if (!system.installation) { report.notes.push('Zainstaluj Microsoft Intelligent Terminal.'); return report; }
+    try { await access(system.installation.wtcli); report.cli_available = true; }
+    catch { report.notes.push('Brak wtcli.exe w pakiecie.'); return report; }
+    report.needs_uac = mode === 'user' && system.processes.some(p => p.identified && p.elevated === true);
+    if (report.needs_uac) report.notes.push('Wykryto terminal administratora. Aby go obsłużyć, uruchom osobne połączenie MCP przez node src/index.js --admin i zatwierdź UAC.');
+    if (!availability(system).active) { report.notes.push('Brak potwierdzonej instancji w tym trybie. Diagnostyka jej nie uruchamia.'); return report; }
+    try {
+      const info = await cli(['info'], options);
+      report.connected = info.connected === true;
+      report.protocol_version = info.protocol_version;
+      report.methods = info.methods;
+    } catch (error) { report.notes.push(error.message); }
+    return report;
+  }
+  const flags = (values, mapping) => Object.entries(mapping).flatMap(([key, flag]) => values[key] === undefined ? [] : [flag, String(values[key])]);
+  const mutate = (args, options) => cli(args, { ...options, mutation: true });
+  const api = {
+    mode, close: () => shutdown.abort(), doctor, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
+    listTerminals: async (_, options) => {
+      const { windows, ...connection } = await listWindows(options);
+      const result = [];
+      for (const window of windows) {
+        const { tabs } = await listTabs({ window_id: window.window_id }, options);
+        const nested = [];
+        for (const tab of tabs) nested.push({ ...tab, panes: (await listPanes({ window_id: window.window_id, tab_id: tab.tab_id }, options)).panes });
+        result.push({ ...window, tabs: nested });
+      }
+      return { ...connection, windows: result };
+    },
+    listProfiles: async (_, options) => ({ mode, ...await cli(['list-profiles'], options) }),
+    activePane: async (_, options) => ({ mode, ...await cli(['active-pane'], options) }),
+    readPane: async ({ session_id, max_lines = 200, last_prompt = false }, options) =>
+      cli(['capture-pane', '-t', session_id, '-l', String(max_lines), ...(last_prompt ? ['--last-prompt'] : [])], options),
+    paneStatus: async ({ session_id }, options) => cli(['pane-status', '-t', session_id], options),
+    sendText: async ({ session_id, text, enter = false }, options) => {
+      if (!text && !enter) return { ok: true, session_id };
+      return mutate(['send-keys', '-t', session_id, '--raw', '--', text + (enter ? '\r' : '')], options);
+    },
+    sendKeys: async ({ session_id, keys }, options) => mutate(['send-keys', '-t', session_id, '--', ...keys], options),
+    createTab: async (values, options) => mutate(['new-tab', ...flags(values, { window_id: '-w', profile: '-p', command: '-c', title: '-n', cwd: '-d' }), ...(values.background ? ['--background'] : [])], options),
+    splitPane: async (values, options) => mutate(['split-pane', '-t', values.session_id, ...flags(values, { direction: '-d', size: '-s', command: '-c', profile: '-p' })], options),
+    closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),
+    focusPane: async ({ session_id }, options) => mutate(['focus-pane', '-t', session_id], options),
+  };
+  const mutating = new Set(['sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane']);
+  let mutations = Promise.resolve();
+  // One fresh OS snapshot per tool call, shared by its CLI sub-operations.
+  for (const [name, method] of Object.entries(api)) {
+    if (typeof method === 'function' && name !== 'close') {
+      api[name] = (values = {}, options = {}) => {
+        const invoke = async () => method(values, { ...options, system: await inspect(options.signal) });
+        if (!mutating.has(name)) return invoke();
+        const operation = mutations.then(invoke);
+        mutations = operation.catch(() => {});
+        return operation;
+      };
+    }
+  }
+  return api;
 }
