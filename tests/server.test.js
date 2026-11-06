@@ -5,7 +5,7 @@ import { createServer } from '../src/server.js';
 
 async function fixture(t) {
   const calls = [];
-  const terminal = new Proxy({ mode: 'user' }, { get: (object, key) => key in object ? object[key] : async values => { calls.push({ key, values }); return { ok: true }; } });
+  const terminal = new Proxy({ mode: 'user' }, { get: (object, key) => key in object ? object[key] : async values => { calls.push({ key, values }); return key === 'captureTab' ? { data: 'iVBORw==', mimeType: 'image/png', width: 1, height: 1 } : { ok: true }; } });
   const server = createServer(terminal);
   const client = new Client({ name: 'contract-test', version: '1' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -30,6 +30,17 @@ test('MCP rejects missing target, bad GUID, NUL, oversized text and unknown keys
     assert.equal(result.isError, true, name);
   }
   assert.equal(calls.length, 0);
+});
+
+test('capture returns MCP image content and refuses API tab IDs in place of capture identifiers', async t => {
+  const { client, calls } = await fixture(t);
+  for (const args of [{ native_id: '123', tab_id: 0 }, { window_id: 1 }, { native_id: '123', capture_tab_id: 'active' }]) {
+    assert.equal((await client.callTool({ name: 'capture_tab', arguments: args })).isError, true);
+  }
+  assert.equal(calls.length, 0);
+  const result = await client.callTool({ name: 'capture_tab', arguments: { native_id: '123', capture_tab_id: '42.12.4.89' } });
+  assert(!result.isError); assert.equal(result.content[1].type, 'image'); assert.equal(result.content[1].mimeType, 'image/png');
+  assert.equal(JSON.parse(result.content[0].text).data, undefined);
 });
 
 test('literal text and explicit submission survive MCP validation unchanged', async t => {

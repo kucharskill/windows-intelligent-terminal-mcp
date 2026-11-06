@@ -19,6 +19,10 @@ export function createServer(terminal) {
     }, async (values, context) => {
       try {
         const result = await terminal[method](values, { signal: context?.signal });
+        if (name === 'capture_tab') {
+          const { data, mimeType, ...metadata } = result;
+          return { content: [{ type: 'text', text: JSON.stringify(metadata) }, { type: 'image', data, mimeType }] };
+        }
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: error.message }] };
@@ -28,6 +32,13 @@ export function createServer(terminal) {
   tool('doctor', 'doctor', 'Check installation, version, running processes, privileges and API connection. Reports when admin access requires a separate UAC connection. Does not install hooks or change settings.');
   tool('list_windows', 'listWindows', 'List windows at this privilege level. Returns an empty list when no matching Terminal process is running.');
   tool('list_native_windows', 'listNativeWindows', 'List actual Windows windows belonging to Intelligent Terminal at this privilege level, including native_id (HWND), title, PID, bounds and minimized/maximized state. native_id is NOT the API window_id.');
+  tool('list_capture_tabs', 'listCaptureTabs', 'List visible UI tabs for an explicit native_id from list_native_windows. Returns capture_tab_id from Windows accessibility, title and is_active. capture_tab_id is NOT the API tab_id; use it only with capture_tab. List again after layout changes. Does not select a tab or focus the window.', {
+    native_id: z.string().regex(/^[1-9][0-9]{0,19}$/),
+  });
+  tool('capture_tab', 'captureTab', 'Return a PNG image directly to the agent, preserving colors and selections, even behind other windows. native_id comes from list_native_windows; optional capture_tab_id comes from list_capture_tabs, NOT API tab_id. Omit capture_tab_id to capture the current tab without switching. Temporarily selects the requested tab through accessibility and restores the previous selection, including on error. IMPORTANT: switching/restoring tabs may activate the terminal window; previous OS foreground is not restored. Reports foreground_changed. Does not resize or restore minimized windows. May briefly show a Windows capture border. Rejects minimized windows; restore them explicitly if desired. Captures the entire window including visible panes, not scrollback or hidden panes. A short render delay is used, not a guarantee that the application has finished updating. Do not automatically retry after errors.', {
+    native_id: z.string().regex(/^[1-9][0-9]{0,19}$/),
+    capture_tab_id: z.string().min(1).max(256).regex(/^-?[0-9]+(?:\.-?[0-9]+)*$/).optional(),
+  }, { readOnly: false, idempotent: false });
   tool('set_window_state', 'setWindowState', 'Restore, maximize or minimize an explicit native_id from list_native_windows. Only controls matching Intelligent Terminal windows at this privilege level. Restoring may activate the window. foreground=true additionally requests foreground focus; Windows may refuse focus even when state change succeeds.', {
     native_id: z.string().regex(/^[1-9][0-9]{0,19}$/), state: z.enum(['restore', 'maximize', 'minimize']), foreground: z.boolean().default(false),
   }, { readOnly: false, idempotent: true });
