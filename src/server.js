@@ -27,6 +27,10 @@ export function createServer(terminal) {
   }
   tool('doctor', 'doctor', 'Check installation, version, running processes, privileges and API connection. Reports when admin access requires a separate UAC connection. Does not install hooks or change settings.');
   tool('list_windows', 'listWindows', 'List windows at this privilege level. Returns an empty list when no matching Terminal process is running.');
+  tool('list_native_windows', 'listNativeWindows', 'List actual Windows windows belonging to Intelligent Terminal at this privilege level, including native_id (HWND), title, PID, bounds and minimized/maximized state. native_id is NOT the API window_id.');
+  tool('set_window_state', 'setWindowState', 'Restore, maximize or minimize an explicit native_id from list_native_windows. Only controls matching Intelligent Terminal windows at this privilege level. Restoring may activate the window. foreground=true additionally requests foreground focus; Windows may refuse focus even when state change succeeds.', {
+    native_id: z.string().regex(/^[1-9][0-9]{0,19}$/), state: z.enum(['restore', 'maximize', 'minimize']), foreground: z.boolean().default(false),
+  }, { readOnly: false, idempotent: true });
   tool('list_tabs', 'listTabs', 'List tabs in one window, or every window if window_id is omitted.', { window_id: windowId.optional() });
   tool('list_panes', 'listPanes', 'List panes, optionally filtered by window and tab. tab_id requires window_id.', { window_id: windowId.optional(), tab_id: tabId.optional() });
   tool('list_terminals', 'listTerminals', 'Return the complete window > tab > pane tree at this privilege level.');

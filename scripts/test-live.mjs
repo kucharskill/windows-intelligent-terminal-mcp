@@ -35,7 +35,7 @@ async function waitForOutput(session_id, needle) {
 try {
   await client.connect(transport, { timeout: 130000 });
   const tools = await client.listTools();
-  assert.equal(tools.tools.length, 15);
+  assert.equal(tools.tools.length, 17);
   const doctor = await call('doctor');
   assert.equal(doctor.mode, admin ? 'admin' : 'user');
   assert.equal(doctor.connected, true);

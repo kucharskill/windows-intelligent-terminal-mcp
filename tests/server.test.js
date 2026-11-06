@@ -57,3 +57,17 @@ test('MCP advertises the key standard and validates portable MC requests', async
   assert.equal(unknown.isError, true);
   assert.equal(calls.length, 1);
 });
+
+test('native window tools require a separate HWND identifier and a known state', async t => {
+  const { client, calls } = await fixture(t);
+  const { tools } = await client.listTools();
+  assert.match(tools.find(tool => tool.name === 'list_native_windows').description, /NOT the API window_id/);
+  for (const args of [{ window_id: 1, state: 'maximize' }, { native_id: '0', state: 'restore' }, { native_id: '123', state: 'unknown' }]) {
+    const result = await client.callTool({ name: 'set_window_state', arguments: args });
+    assert.equal(result.isError, true);
+  }
+  assert.equal(calls.length, 0);
+  const valid = await client.callTool({ name: 'set_window_state', arguments: { native_id: '123', state: 'restore' } });
+  assert(!valid.isError);
+  assert.equal(calls[0].values.foreground, false);
+});

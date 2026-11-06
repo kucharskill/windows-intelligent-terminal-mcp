@@ -1,8 +1,8 @@
 import { createServer, connect } from 'node:net';
-import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { launchElevatedNode } from './windows.js';
 
 // The launcher forwards MCP bytes only. The same application runs at high integrity.
 export function launchAdmin(operation = 'serve') {
@@ -10,7 +10,8 @@ export function launchAdmin(operation = 'serve') {
   const token = randomBytes(32).toString('hex');
   const bufferedInput = new PassThrough();
   let peer;
-  let launcher;
+  let elevated;
+  let processWatch;
   let done = false;
   const server = createServer(socket => {
     if (peer) { socket.destroy(); return; }
@@ -54,7 +55,8 @@ export function launchAdmin(operation = 'serve') {
     if (message) console.error(message);
     peer?.destroy();
     server.close();
-    launcher?.kill();
+    clearInterval(processWatch);
+    elevated?.close();
     process.stdin.unpipe(bufferedInput);
     bufferedInput.destroy();
     process.stdin.pause();
@@ -71,13 +73,17 @@ export function launchAdmin(operation = 'serve') {
   process.stdout.on('error', () => finish(1));
   process.once('SIGINT', () => finish(0));
   process.once('SIGTERM', () => finish(0));
-  server.listen(pipe, () => {
-    launcher = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-File', fileURLToPath(new URL('../scripts/elevate.ps1', import.meta.url)),
-      '-NodeExe', process.execPath, '-ScriptPath', fileURLToPath(new URL('./index.js', import.meta.url)),
-      '-PipeName', pipe, '-Token', token, '-Operation', operation], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    launcher.stderr.pipe(process.stderr);
-    launcher.on('error', error => finish(1, error.message));
-    launcher.on('exit', code => { if (code) finish(1, 'Nie uruchomiono procesu administratora.'); });
+  server.listen(pipe, async () => {
+    try {
+      elevated = await launchElevatedNode(fileURLToPath(new URL('./index.js', import.meta.url)), pipe, token, operation);
+      if (done) { elevated.close(); return; }
+      processWatch = setInterval(() => {
+        try {
+          const code = elevated.poll();
+          if (code !== null) finish(peer ? code : 1, !peer ? 'Proces administratora zakończył się przed połączeniem MCP.' : undefined);
+        } catch (error) { finish(1, error.message); }
+      }, 250);
+    } catch (error) { finish(1, error.message); }
   });
 }
 

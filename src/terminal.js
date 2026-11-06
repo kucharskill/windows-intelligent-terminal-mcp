@@ -3,17 +3,11 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { encodeKeys } from './keys.js';
+import { inspectSystem, listNativeWindows, changeWindowState } from './windows.js';
+export { inspectSystem } from './windows.js';
 
 const run = promisify(execFile);
-const inspectScript = fileURLToPath(new URL('../scripts/inspect-terminal.ps1', import.meta.url));
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
-
-export async function inspectSystem(signal) {
-  const { stdout } = await run('powershell.exe', ['-NoLogo', '-NoProfile', '-File', inspectScript], {
-    encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024, signal,
-  });
-  return JSON.parse(stdout.replace(/^\uFEFF/, ''));
-}
 
 export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run } = {}) {
   const mode = initialSystem.elevated ? 'admin' : 'user';
@@ -99,6 +93,9 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   const mutate = (args, options) => cli(args, { ...options, mutation: true });
   const api = {
     mode, close: () => shutdown.abort(), doctor, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
+    listNativeWindows: async (_, options) => ({ mode, windows: listNativeWindows(options.system) }),
+    setWindowState: async (values, options) => ({ mode, ...await changeWindowState(options.system, values,
+      options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal) }),
     listTerminals: async (_, options) => {
       const { windows, ...connection } = await listWindows(options);
       const result = [];
@@ -126,7 +123,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),
     focusPane: async ({ session_id }, options) => mutate(['focus-pane', '-t', session_id], options),
   };
-  const mutating = new Set(['sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane']);
+  const mutating = new Set(['sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane', 'setWindowState']);
   let mutations = Promise.resolve();
   // One fresh OS snapshot per tool call, shared by its CLI sub-operations.
   for (const [name, method] of Object.entries(api)) {
