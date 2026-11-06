@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
+import { encodeKeys } from './keys.js';
 
 const run = promisify(execFile);
 const inspectScript = fileURLToPath(new URL('../scripts/inspect-terminal.ps1', import.meta.url));
@@ -118,7 +119,8 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       if (!text && !enter) return { ok: true, session_id };
       return mutate(['send-keys', '-t', session_id, '--raw', '--', text + (enter ? '\r' : '')], options);
     },
-    sendKeys: async ({ session_id, keys }, options) => mutate(['send-keys', '-t', session_id, '--', ...keys], options),
+    sendKeys: async ({ session_id, keys, keymap = 'xterm' }, options) =>
+      mutate(['send-keys', '-t', session_id, '--raw', '--', encodeKeys(keys, keymap)], options),
     createTab: async (values, options) => mutate(['new-tab', ...flags(values, { window_id: '-w', profile: '-p', command: '-c', title: '-n', cwd: '-d' }), ...(values.background ? ['--background'] : [])], options),
     splitPane: async (values, options) => mutate(['split-pane', '-t', values.session_id, ...flags(values, { direction: '-d', size: '-s', command: '-c', profile: '-p' })], options),
     closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),

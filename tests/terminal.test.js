@@ -42,6 +42,13 @@ test('text is one raw argument, not shell-evaluated or translated to key names',
   assert.equal(calls[0][2].encoding, 'utf8');
 });
 
+test('keyboard sequences are forwarded in one raw argument without CLI translation', async () => {
+  const calls = [];
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (...args) => { calls.push(args); return { stdout: '{"ok":true}' }; } });
+  await terminal.sendKeys({ session_id: 'test', keys: ['ArrowDown', 'F3'], keymap: 'mc' });
+  assert.deepEqual(calls[0][1], ['--json', 'send-keys', '-t', 'test', '--raw', '--', '\x1bOB\x1b3']);
+});
+
 test('doctor reports missing installation without invoking CLI', async () => {
   const system = { elevated: false, installation: null, processes: [] };
   const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { throw new Error('must not run'); } });

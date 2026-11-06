@@ -75,10 +75,10 @@ try {
   assert.equal(actual, special);
   steps.push('UTF-8, emoji, quotes, shell metacharacters, raw Enter/Tab/C-c');
   await call('send_text', { session_id: tab.session_id, text: "Write-Output ('KEYS-'+'OK')" });
-  await call('send_keys', { session_id: tab.session_id, keys: ['Enter'] });
+  await call('send_keys', { session_id: tab.session_id, keys: ['ArrowLeft', 'ArrowRight', 'Enter'] });
   await waitForOutput(tab.session_id, 'KEYS-OK');
   await call('send_text', { session_id: tab.session_id, text: 'Start-Sleep -Seconds 120', enter: true });
-  await call('send_keys', { session_id: tab.session_id, keys: ['C-c'] });
+  await call('send_keys', { session_id: tab.session_id, keys: ['Ctrl+c'] });
   await call('send_text', { session_id: tab.session_id, text: "Write-Output ('AFTER-'+'CTRL-C')", enter: true });
   await waitForOutput(tab.session_id, 'AFTER-CTRL-C');
   steps.push('Enter and Ctrl+C');

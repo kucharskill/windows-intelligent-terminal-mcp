@@ -15,7 +15,7 @@
     "start:admin": "node src/index.js --admin",
     "list": "node src/index.js --list",
     "doctor": "node src/index.js --doctor",
-    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/elevation.js",
+    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/elevation.js && node --check src/keys.js",
     "test": "node --test tests/*.test.js",
     "test:live": "node scripts/test-live.mjs",
     "test:admin": "node scripts/test-live.mjs --admin"

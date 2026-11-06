@@ -40,3 +40,20 @@ test('literal text and explicit submission survive MCP validation unchanged', as
   assert.equal(calls[0].values.text, text);
   assert.equal(calls[0].values.enter, true);
 });
+
+test('MCP advertises the key standard and validates portable MC requests', async t => {
+  const { client, calls } = await fixture(t);
+  const { tools } = await client.listTools();
+  const keyboard = tools.find(tool => tool.name === 'send_keys');
+  assert.match(keyboard.description, /W3C/);
+  assert.match(keyboard.description, /sequential|consecutive/i);
+  assert.match(keyboard.description, /Ctrl\+/);
+  const session_id = '11111111-2222-4333-8444-555555555555';
+  const result = await client.callTool({ name: 'send_keys', arguments: { session_id,
+    keys: ['ArrowDown', 'Shift+Tab', 'Ctrl+c', 'F3'], keymap: 'mc' } });
+  assert(!result.isError);
+  assert.equal(calls[0].values.keymap, 'mc');
+  const unknown = await client.callTool({ name: 'send_keys', arguments: { session_id, keys: ['Win+r'] } });
+  assert.equal(unknown.isError, true);
+  assert.equal(calls.length, 1);
+});
