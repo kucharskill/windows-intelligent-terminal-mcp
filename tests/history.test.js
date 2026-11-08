@@ -62,14 +62,14 @@ test('history keeps old rows and filters new entries by time, context and projec
 
   const user = openHistory('user', options), admin = openHistory('admin', options);
   try {
-    const { context_id } = user.setProject('E:/Projects/Terminal/');
+    const context_id = user.contextId;
     const session_id = '11111111-2222-4333-8444-555555555555';
     user.observe('list-windows', { windows: [{ window_id: 1, title: 'Work window' }] });
     user.observe('list-tabs', { tabs: [{ window_id: 1, tab_id: 2, title: 'SSH project' }] });
     user.observe('list-panes', { panes: [{ window_id: 1, tab_id: 2, session_id }] });
-    user.record('send_text', { text: 'pwd', session_id }, '2026-11-08T08:00:00.000Z', { output: { content: '/project' } });
-    admin.setProject('E:\\Projects\\Terminal');
-    admin.record('send_text', { text: 'admin' }, '2026-11-08T08:00:00.000Z');
+    user.record('send_text', { text: 'pwd', session_id }, '2026-11-08T08:00:00.000Z',
+      { output: { content: '/project' } }, undefined, 'E:/Projects/Terminal/');
+    admin.record('send_text', { text: 'admin' }, '2026-11-08T08:00:00.000Z', undefined, undefined, 'E:\\Projects\\Terminal');
     assert.deepEqual(user.list({}).entries.map(row => row.command), ['pwd', 'old']);
     const { entries } = user.list({ context_id, project_cwd: 'e:\\projects\\terminal', start_at: '2026-11-08T09:00:00+01:00',
       end_at: '2026-11-08T09:01:00+01:00', session_id, tab_title: 'ssh', last: 1 });

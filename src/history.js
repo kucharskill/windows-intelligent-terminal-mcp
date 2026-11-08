@@ -93,16 +93,11 @@ export function openHistory(mode, { path = defaultPath, warn = console.error } =
   }
 
   let warned = false;
-  let projectCwd = null;
   // Cache titles and pane relationships from terminal replies.
   const windows = new Map(), tabs = new Map(), panes = new Map(), nativeWindows = new Map();
   return {
     close: () => storage.db.close(),
-    get projectCwd() { return projectCwd; },
-    setProject(path) {
-      projectCwd = normalizeProject(path);
-      return { context_id: connectionId, project_cwd: projectCwd };
-    },
+    contextId: connectionId,
     observe(operation, result) {
       if (operation === 'list-windows' && Array.isArray(result?.windows)) {
         windows.clear();
@@ -148,7 +143,7 @@ export function openHistory(mode, { path = defaultPath, warn = console.error } =
         .all(...parameters, last);
       return { context_id: connectionId, mode, entries };
     },
-    record(tool, values, timestamp, result, failure, callProject = projectCwd) {
+    record(tool, values, timestamp, result, failure, callProject) {
       const command = tool === 'send_text' ? values.text : tool === 'send_keys' ? JSON.stringify(values.keys)
         : (tool === 'create_tab' || tool === 'split_pane') ? values.command : undefined;
       const captured = tool === 'read_pane' ? result?.content : result?.output?.content;
@@ -168,7 +163,8 @@ export function openHistory(mode, { path = defaultPath, warn = console.error } =
         storage.insert.run(timestamp, connectionId, mode, tool, sessionId ?? null,
           windowId ?? null, tabId ?? null, nativeId ?? null, command ?? null,
           tool === 'send_text' ? Number(values.enter === true) : null, typeof captured === 'string' ? captured : null,
-          status, failure ?? result?.output_error ?? null, callProject, tabTitle ?? null, windowTitle ?? null);
+          status, failure ?? result?.output_error ?? null, callProject ? normalizeProject(callProject) : null,
+          tabTitle ?? null, windowTitle ?? null);
       } catch (error) {
         if (!warned) warn(`Historia SQLite: zapis niedostępny. ${error.message}`);
         warned = true;

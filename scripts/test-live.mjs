@@ -41,7 +41,7 @@ try {
   assert.equal(doctor.mode, admin ? 'admin' : 'user');
   assert.equal(doctor.connected, true);
   steps.push('doctor');
-  const context = await call('set_history_context', { project_cwd: root });
+  const context = await call('set_project_context', { project_cwd: root });
   const { windows } = await call('list_windows');
   assert(windows.length > 0, 'Start Intelligent Terminal before this test.');
   const window_id = windows[0].window_id;
