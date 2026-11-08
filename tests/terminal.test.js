@@ -49,11 +49,45 @@ test('keyboard sequences are forwarded in one raw argument without CLI translati
   assert.deepEqual(calls[0][1], ['--json', 'send-keys', '-t', 'test', '--raw', '--', '\x1bOB\x1b3']);
 });
 
+test('pane output returns only the requested tail and counts the full buffer', async () => {
+  const buffer = { content: 'first\n\nlast\n', line_count: 4, truncated: false };
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
+    assert.deepEqual(args, ['--json', 'capture-pane', '-t', 'test', '-l', '2147483647']);
+    return { stdout: JSON.stringify(buffer) };
+  } });
+  assert.deepEqual(await terminal.readPane({ session_id: 'test', max_lines: 3 }), {
+    content: 'last\n', line_count: 3, truncated: true, buffer_line_count: 4,
+  });
+  assert.deepEqual(await terminal.readPane({ session_id: 'test', max_lines: 4 }), { ...buffer, buffer_line_count: 4 });
+});
+
+test('an oversized capture falls back to the requested tail with an unknown total', async () => {
+  const limits = [];
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
+    limits.push(args.at(-1));
+    if (limits.length === 1) throw Object.assign(new Error('maxBuffer'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+    return { stdout: '{"content":"last","line_count":1,"truncated":true}' };
+  } });
+  assert.deepEqual(await terminal.readPane({ session_id: 'test', max_lines: 1 }), {
+    content: 'last', line_count: 1, truncated: true, buffer_line_count: null,
+  });
+  assert.deepEqual(limits, ['2147483647', '1']);
+});
+
+test('last prompt capture does not read or count the whole buffer', async () => {
+  const output = { content: 'command\nresult', line_count: 2, truncated: false, has_marks: true };
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
+    assert.deepEqual(args, ['--json', 'capture-pane', '-t', 'test', '-l', '1', '--last-prompt']);
+    return { stdout: JSON.stringify(output) };
+  } });
+  assert.deepEqual(await terminal.readPane({ session_id: 'test', max_lines: 1, last_prompt: true }), output);
+});
+
 test('read after sending keys stays ahead of the next mutation in the queue', async () => {
   const calls = [];
   const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
     calls.push(args[1]);
-    return { stdout: args[1] === 'capture-pane' ? '{"content":"selected row"}' : '{"ok":true}' };
+    return { stdout: args[1] === 'capture-pane' ? '{"content":"selected row","line_count":1,"truncated":false}' : '{"ok":true}' };
   } });
   const [first, second] = await Promise.all([
     terminal.sendKeys({ session_id: 'test', keys: ['ArrowDown'], read_after_ms: 1 }),
@@ -61,6 +95,7 @@ test('read after sending keys stays ahead of the next mutation in the queue', as
   ]);
   assert.deepEqual(calls, ['send-keys', 'capture-pane', 'send-keys']);
   assert.equal(first.output.content, 'selected row');
+  assert.equal(first.output.buffer_line_count, 1);
   assert.deepEqual(second, { ok: true });
 });
 

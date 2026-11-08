@@ -10,6 +10,7 @@ export { inspectSystem } from './windows.js';
 
 const run = promisify(execFile);
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
+const fullBufferLineLimit = 2147483647; // Maximum signed 32-bit line limit accepted by wtcli.
 
 export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run } = {}) {
   const mode = initialSystem.elevated ? 'admin' : 'user';
@@ -44,7 +45,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     } catch (error) {
       const uncertain = mutation ? ' Nie ponawiaj automatycznie operacji: mogła już zostać wykonana.' : '';
       if (error.name === 'AbortError') throw new Error(`Operacja anulowana.${uncertain}`);
-      if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error(`Odpowiedź CLI przekroczyła limit 8 MiB.${uncertain}`);
+      if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error(`Odpowiedź CLI przekroczyła limit 8 MiB.${uncertain}`, { cause: error });
       if (error.killed || error.code === 'ETIMEDOUT') throw new Error(`Przekroczono limit ${timeoutMs / 1000} s.${uncertain}`);
       throw new Error(`wtcli: ${error.stderr?.trim() || error.message}.${uncertain}`, { cause: error });
     }
@@ -95,8 +96,25 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   }
   const flags = (values, mapping) => Object.entries(mapping).flatMap(([key, flag]) => values[key] === undefined ? [] : [flag, String(values[key])]);
   const mutate = (args, options) => cli(args, { ...options, mutation: true });
-  const readPane = ({ session_id, max_lines = 200, last_prompt = false }, options) =>
-    cli(['capture-pane', '-t', session_id, '-l', String(max_lines), ...(last_prompt ? ['--last-prompt'] : [])], options);
+  async function readPane({ session_id, max_lines = 200, last_prompt = false }, options) {
+    const capture = (limit, ...flags) => cli(['capture-pane', '-t', session_id, '-l', String(limit), ...flags], options);
+    if (last_prompt) return capture(max_lines, '--last-prompt');
+
+    let buffer;
+    try {
+      buffer = await capture(fullBufferLineLimit);
+    } catch (error) {
+      if (error.cause?.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+      const tail = await capture(max_lines);
+      return { ...tail, buffer_line_count: tail.truncated ? null : tail.line_count };
+    }
+
+    const buffer_line_count = buffer.truncated ? null : buffer.line_count;
+    if (buffer.line_count <= max_lines) return { ...buffer, buffer_line_count };
+    // Match wtcli, which omits empty lines before the first nonempty line of the returned tail.
+    const content = buffer.content.split('\n').slice(-max_lines).join('\n').replace(/^\n+/, '');
+    return { ...buffer, content, line_count: max_lines, truncated: true, buffer_line_count };
+  }
   async function readAfter(sent, { session_id, read_after_ms }, options) {
     if (read_after_ms === undefined || sent.ok === false) return sent;
     try {
