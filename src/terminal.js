@@ -78,7 +78,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     const system = options?.system ?? await inspect(options?.signal);
     const report = { mode, pid: process.pid, node: process.version, installation: system.installation,
       processes: system.processes, connected: false, cli_available: false, needs_uac: false,
-      startup_hook_required: false, notes: [] };
+      notes: [] };
     if (!system.installation) { report.notes.push('Zainstaluj Microsoft Intelligent Terminal.'); return report; }
     try { await access(system.installation.wtcli); report.cli_available = true; }
     catch { report.notes.push('Brak wtcli.exe w pakiecie.'); return report; }
