@@ -25,7 +25,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       unknown: system.processes.some(p => !p.identified || p.elevated === null),
     };
   }
-  async function cli(args, { signal, mutation = false, system } = {}) {
+  async function cli(args, { signal, mutation = false, system, observe } = {}) {
     system ??= await inspect(signal);
     const state = availability(system);
     if (!state.active) {
@@ -38,7 +38,9 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
         signal: signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal,
         env: { ...process.env, WT_COM_CLSID: releaseClsid },
       });
-      return JSON.parse(stdout.replace(/^\uFEFF/, ''));
+      const result = JSON.parse(stdout.replace(/^\uFEFF/, ''));
+      observe?.(args[0], result);
+      return result;
     } catch (error) {
       const uncertain = mutation ? ' Nie ponawiaj automatycznie operacji: mogła już zostać wykonana.' : '';
       if (error.name === 'AbortError') throw new Error(`Operacja anulowana.${uncertain}`);

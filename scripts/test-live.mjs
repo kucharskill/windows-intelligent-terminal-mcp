@@ -36,11 +36,12 @@ async function waitForOutput(session_id, needle) {
 try {
   await client.connect(transport, { timeout: 130000 });
   const tools = await client.listTools();
-  assert.equal(tools.tools.length, 19);
+  assert.equal(tools.tools.length, 21);
   const doctor = await call('doctor');
   assert.equal(doctor.mode, admin ? 'admin' : 'user');
   assert.equal(doctor.connected, true);
   steps.push('doctor');
+  const context = await call('set_history_context', { project_cwd: root });
   const { windows } = await call('list_windows');
   assert(windows.length > 0, 'Start Intelligent Terminal before this test.');
   const window_id = windows[0].window_id;
@@ -72,7 +73,15 @@ try {
     assert.equal(entry?.output, sent.output.content);
     assert.equal(entry.mode, doctor.mode);
   } finally { history.close(); }
+  const { entries } = await call('list_history', { context_id: context.context_id, project_cwd: root,
+    session_id: tab.session_id, tool: 'send_text', last: 1, include_output: true });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].command, command);
+  assert.equal(entries[0].window_title, windows[0].title);
+  assert.equal(entries[0].tab_title, tabs.tabs.find(item => item.tab_id === tab.tab_id).title);
+  assert.equal(entries[0].output, [...sent.output.content].slice(-2000).join(''));
   steps.push('read_after_ms and SQLite command/output');
+  steps.push('history filters, tab and window titles');
   await waitForOutput(tab.session_id, special);
   const { readFile } = await import('node:fs/promises');
   const fileDeadline = Date.now() + 10000;

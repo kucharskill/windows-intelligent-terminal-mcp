@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, renameSync, rmdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -30,9 +30,18 @@ function open(path) {
     );
     CREATE INDEX IF NOT EXISTS interactions_connection ON interactions(connection_id, id);
     CREATE INDEX IF NOT EXISTS interactions_pane ON interactions(session_id, id);`);
+    const columns = () => new Set(db.prepare('PRAGMA table_info(interactions)').all().map(column => column.name));
+    const existing = columns();
+    for (const column of ['project_cwd', 'tab_title', 'window_title']) {
+      if (existing.has(column)) continue;
+      try { db.exec(`ALTER TABLE interactions ADD COLUMN ${column} TEXT`); }
+      catch (error) { if (!columns().has(column)) throw error; } // A concurrent startup may have added it.
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS interactions_time ON interactions(mode, timestamp, id);
+      CREATE INDEX IF NOT EXISTS interactions_project ON interactions(mode, project_cwd, timestamp, id);`);
     const insert = db.prepare(`INSERT INTO interactions
-      (timestamp, connection_id, mode, tool, session_id, window_id, tab_id, native_id, command, enter_pressed, output, status, error)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      (timestamp, connection_id, mode, tool, session_id, window_id, tab_id, native_id, command, enter_pressed, output, status, error, project_cwd, tab_title, window_title)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     return { db, insert };
   } catch (error) {
     db.close();
@@ -41,6 +50,9 @@ function open(path) {
 }
 
 const isCorrupt = error => [11, 26].includes(error.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
+const normalizeProject = path => win32.resolve(path).toLowerCase();
+const paneKey = id => typeof id === 'string' ? id.replace(/[{}]/g, '').toLowerCase() : undefined;
+const tabKey = ({ window_id, tab_id }) => `${window_id}:${tab_id}`;
 
 function recover(path) {
   const lock = path + '.recovery';
@@ -81,21 +93,93 @@ export function openHistory(mode, { path = defaultPath, warn = console.error } =
   }
 
   let warned = false;
+  let projectCwd = null;
+  // Cache titles and pane relationships from terminal replies.
+  const windows = new Map(), tabs = new Map(), panes = new Map(), nativeWindows = new Map();
   return {
     close: () => storage.db.close(),
-    record(tool, values, timestamp, result, failure) {
+    get projectCwd() { return projectCwd; },
+    setProject(path) {
+      projectCwd = normalizeProject(path);
+      return { context_id: connectionId, project_cwd: projectCwd };
+    },
+    observe(operation, result) {
+      if (operation === 'list-windows' && Array.isArray(result?.windows)) {
+        windows.clear();
+        for (const window of result.windows) if (window) windows.set(window.window_id, window.title);
+      }
+      if (operation === 'list-tabs' && Array.isArray(result?.tabs)) {
+        for (const tab of result.tabs) if (tab) tabs.set(tabKey(tab), tab.title);
+      }
+      if (operation === 'list-panes' || operation === 'active-pane') {
+        for (const pane of Array.isArray(result?.panes) ? result.panes : [result]) {
+          if (typeof pane?.session_id === 'string') panes.set(paneKey(pane.session_id), { window_id: pane.window_id, tab_id: pane.tab_id });
+        }
+      }
+      if (operation === 'list_native_windows') {
+        nativeWindows.clear();
+        for (const window of result.windows ?? []) nativeWindows.set(window.native_id, window.title);
+      }
+    },
+    list({ start_at, end_at, context_id, project_cwd, session_id, window_id, tab_id, window_title, tab_title,
+      tool, status, id, last = 10, include_output = false }) {
+      const start = start_at && new Date(start_at).toISOString();
+      const end = end_at && new Date(end_at).toISOString();
+      if (start && end && start >= end) throw new Error('start_at musi być wcześniejsze niż end_at.');
+      const clauses = ['mode = ?'];
+      const parameters = [mode];
+      for (const [clause, value] of [
+        ['timestamp >= ?', start], ['timestamp < ?', end], ['connection_id = ?', context_id],
+        ['project_cwd = ?', project_cwd && normalizeProject(project_cwd)],
+        ["lower(trim(session_id, '{}')) = ?", paneKey(session_id)], ['window_id = ?', window_id], ['tab_id = ?', tab_id],
+        ['instr(lower(window_title), lower(?)) > 0', window_title], ['instr(lower(tab_title), lower(?)) > 0', tab_title],
+        ['tool = ?', tool], ['status = ?', status], ['id = ?', id],
+      ]) {
+        if (value === undefined) continue;
+        clauses.push(clause);
+        parameters.push(value);
+      }
+      const command = id === undefined ? 'substr(command, 1, 1000) AS command, length(command) > 1000 AS command_truncated' : 'command';
+      const output = include_output ? ', substr(output, -2000) AS output, length(output) > 2000 AS output_truncated' : '';
+      const entries = storage.db.prepare(`SELECT id, timestamp, connection_id AS context_id, project_cwd,
+        tool, session_id, window_id, window_title, tab_id, tab_title, native_id, ${command}, enter_pressed, status,
+        substr(error, 1, 500) AS error, output IS NOT NULL AS has_output${output}
+        FROM interactions WHERE ${clauses.join(' AND ')} ORDER BY timestamp DESC, id DESC LIMIT ?`)
+        .all(...parameters, last);
+      return { context_id: connectionId, mode, entries };
+    },
+    record(tool, values, timestamp, result, failure, callProject = projectCwd) {
       const command = tool === 'send_text' ? values.text : tool === 'send_keys' ? JSON.stringify(values.keys)
         : (tool === 'create_tab' || tool === 'split_pane') ? values.command : undefined;
       const captured = tool === 'read_pane' ? result?.content : result?.output?.content;
       const status = failure || result?.ok === false ? 'error' : result?.output_error ? 'read_error' : 'ok';
+      const sessionId = result?.session_id ?? values.session_id;
+      const pane = panes.get(paneKey(sessionId)) ?? panes.get(paneKey(values.session_id));
+      const windowId = result?.window_id ?? values.window_id ?? pane?.window_id;
+      const tabId = result?.tab_id ?? values.tab_id ?? pane?.tab_id;
+      const nativeId = values.native_id;
+      const tabTitle = tool === 'create_tab' ? values.title : tool === 'capture_tab' ? result?.title
+        : tabs.get(tabKey({ window_id: windowId, tab_id: tabId }));
+      const windowTitle = nativeId ? nativeWindows.get(nativeId) : windows.get(windowId);
+      if (sessionId && windowId !== undefined && tabId !== undefined && status === 'ok') {
+        panes.set(paneKey(sessionId), { window_id: windowId, tab_id: tabId });
+      }
       try {
-        storage.insert.run(timestamp, connectionId, mode, tool, result?.session_id ?? values.session_id ?? null,
-          values.window_id ?? null, values.tab_id ?? null, values.native_id ?? null, command ?? null,
+        storage.insert.run(timestamp, connectionId, mode, tool, sessionId ?? null,
+          windowId ?? null, tabId ?? null, nativeId ?? null, command ?? null,
           tool === 'send_text' ? Number(values.enter === true) : null, typeof captured === 'string' ? captured : null,
-          status, failure ?? result?.output_error ?? null);
+          status, failure ?? result?.output_error ?? null, callProject, tabTitle ?? null, windowTitle ?? null);
       } catch (error) {
         if (!warned) warn(`Historia SQLite: zapis niedostępny. ${error.message}`);
         warned = true;
+      } finally {
+        // Tab indices can change after creation, movement or closing a pane.
+        if (tool === 'close_pane') {
+          tabs.clear();
+          panes.clear();
+        } else if (tool === 'create_tab' && status === 'ok' && tabTitle && windowId !== undefined && tabId !== undefined) {
+          tabs.set(tabKey({ window_id: windowId, tab_id: tabId }), tabTitle);
+        }
       }
     },
   };

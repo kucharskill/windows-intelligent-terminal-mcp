@@ -49,3 +49,35 @@ test('history is optional when its directory cannot be opened', t => {
   assert.equal(openHistory('user', { ...options, path: join(blocker, 'interactions.sqlite') }), null);
   assert.equal(readFileSync(blocker, 'utf8'), 'not a directory');
 });
+
+test('history keeps old rows and filters new entries by time, context and project at the current privilege level', t => {
+  const options = fixture(t);
+  const previous = openHistory('user', options);
+  previous.record('send_text', { text: 'old' }, '2026-11-08T07:00:00.000Z');
+  previous.close();
+  const oldSchema = new DatabaseSync(options.path);
+  try {
+    oldSchema.exec('DROP INDEX interactions_project; ALTER TABLE interactions DROP COLUMN project_cwd; ALTER TABLE interactions DROP COLUMN tab_title; ALTER TABLE interactions DROP COLUMN window_title');
+  } finally { oldSchema.close(); }
+
+  const user = openHistory('user', options), admin = openHistory('admin', options);
+  try {
+    const { context_id } = user.setProject('E:/Projects/Terminal/');
+    const session_id = '11111111-2222-4333-8444-555555555555';
+    user.observe('list-windows', { windows: [{ window_id: 1, title: 'Work window' }] });
+    user.observe('list-tabs', { tabs: [{ window_id: 1, tab_id: 2, title: 'SSH project' }] });
+    user.observe('list-panes', { panes: [{ window_id: 1, tab_id: 2, session_id }] });
+    user.record('send_text', { text: 'pwd', session_id }, '2026-11-08T08:00:00.000Z', { output: { content: '/project' } });
+    admin.setProject('E:\\Projects\\Terminal');
+    admin.record('send_text', { text: 'admin' }, '2026-11-08T08:00:00.000Z');
+    assert.deepEqual(user.list({}).entries.map(row => row.command), ['pwd', 'old']);
+    const { entries } = user.list({ context_id, project_cwd: 'e:\\projects\\terminal', start_at: '2026-11-08T09:00:00+01:00',
+      end_at: '2026-11-08T09:01:00+01:00', session_id, tab_title: 'ssh', last: 1 });
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].window_title, 'Work window');
+    assert.equal(entries[0].tab_title, 'SSH project');
+    assert.equal(entries[0].output, undefined);
+    assert.equal(user.list({ id: entries[0].id, include_output: true }).entries[0].output, '/project');
+    assert.equal(user.list({ end_at: '2026-11-08T08:00:00Z' }).entries.length, 1);
+  } finally { user.close(); admin.close(); }
+});
