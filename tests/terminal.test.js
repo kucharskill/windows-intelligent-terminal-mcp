@@ -49,6 +49,34 @@ test('keyboard sequences are forwarded in one raw argument without CLI translati
   assert.deepEqual(calls[0][1], ['--json', 'send-keys', '-t', 'test', '--raw', '--', '\x1bOB\x1b3']);
 });
 
+test('read after sending keys stays ahead of the next mutation in the queue', async () => {
+  const calls = [];
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
+    calls.push(args[1]);
+    return { stdout: args[1] === 'capture-pane' ? '{"content":"selected row"}' : '{"ok":true}' };
+  } });
+  const [first, second] = await Promise.all([
+    terminal.sendKeys({ session_id: 'test', keys: ['ArrowDown'], read_after_ms: 1 }),
+    terminal.sendText({ session_id: 'test', text: 'next' }),
+  ]);
+  assert.deepEqual(calls, ['send-keys', 'capture-pane', 'send-keys']);
+  assert.equal(first.output.content, 'selected row');
+  assert.deepEqual(second, { ok: true });
+});
+
+test('a failed read preserves acknowledgement and does not repeat sent input', async () => {
+  const calls = [];
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
+    calls.push(args[1]);
+    if (args[1] === 'capture-pane') throw new Error('pane closed');
+    return { stdout: '{"ok":true}' };
+  } });
+  const result = await terminal.sendText({ session_id: 'test', text: 'exit', enter: true, read_after_ms: 0 });
+  assert.deepEqual(calls, ['send-keys', 'capture-pane']);
+  assert.equal(result.ok, true);
+  assert.match(result.output_error, /pane closed/);
+});
+
 test('doctor reports missing installation without invoking CLI', async () => {
   const system = { elevated: false, installation: null, processes: [] };
   const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { throw new Error('must not run'); } });

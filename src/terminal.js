@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { encodeKeys } from './keys.js';
 import { inspectSystem, listNativeWindows, changeWindowState } from './windows.js';
 import { listCaptureTabs, captureTab } from './capture.js';
@@ -92,6 +93,20 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   }
   const flags = (values, mapping) => Object.entries(mapping).flatMap(([key, flag]) => values[key] === undefined ? [] : [flag, String(values[key])]);
   const mutate = (args, options) => cli(args, { ...options, mutation: true });
+  const readPane = ({ session_id, max_lines = 200, last_prompt = false }, options) =>
+    cli(['capture-pane', '-t', session_id, '-l', String(max_lines), ...(last_prompt ? ['--last-prompt'] : [])], options);
+  async function readAfter(sent, { session_id, read_after_ms }, options) {
+    if (read_after_ms === undefined || sent.ok === false) return sent;
+    try {
+      if (read_after_ms > 0) {
+        const signal = options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal;
+        await delay(read_after_ms, undefined, { signal });
+      }
+      return { ...sent, output: await readPane({ session_id }, options) };
+    } catch (error) {
+      return { ...sent, output_error: error.message };
+    }
+  }
   const api = {
     mode, close: () => shutdown.abort(), doctor, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
     listNativeWindows: async (_, options) => ({ mode, windows: listNativeWindows(options.system) }),
@@ -113,15 +128,20 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     },
     listProfiles: async (_, options) => ({ mode, ...await cli(['list-profiles'], options) }),
     activePane: async (_, options) => ({ mode, ...await cli(['active-pane'], options) }),
-    readPane: async ({ session_id, max_lines = 200, last_prompt = false }, options) =>
-      cli(['capture-pane', '-t', session_id, '-l', String(max_lines), ...(last_prompt ? ['--last-prompt'] : [])], options),
+    readPane,
     paneStatus: async ({ session_id }, options) => cli(['pane-status', '-t', session_id], options),
-    sendText: async ({ session_id, text, enter = false }, options) => {
-      if (!text && !enter) return { ok: true, session_id };
-      return mutate(['send-keys', '-t', session_id, '--raw', '--', text + (enter ? '\r' : '')], options);
+    sendText: async (values, options) => {
+      const { session_id, text, enter = false } = values;
+      const sent = text || enter
+        ? await mutate(['send-keys', '-t', session_id, '--raw', '--', text + (enter ? '\r' : '')], options)
+        : { ok: true, session_id };
+      return readAfter(sent, values, options);
     },
-    sendKeys: async ({ session_id, keys, keymap = 'xterm' }, options) =>
-      mutate(['send-keys', '-t', session_id, '--raw', '--', encodeKeys(keys, keymap)], options),
+    sendKeys: async (values, options) => {
+      const { session_id, keys, keymap = 'xterm' } = values;
+      const sent = await mutate(['send-keys', '-t', session_id, '--raw', '--', encodeKeys(keys, keymap)], options);
+      return readAfter(sent, values, options);
+    },
     createTab: async (values, options) => mutate(['new-tab', ...flags(values, { window_id: '-w', profile: '-p', command: '-c', title: '-n', cwd: '-d' }), ...(values.background ? ['--background'] : [])], options),
     splitPane: async (values, options) => mutate(['split-pane', '-t', values.session_id, ...flags(values, { direction: '-d', size: '-s', command: '-c', profile: '-p' })], options),
     closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),

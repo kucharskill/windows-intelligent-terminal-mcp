@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const admin = process.argv.includes('--admin');
@@ -62,7 +63,16 @@ try {
   const outputName = `unicode-${admin ? 'admin' : 'user'}-${Date.now()}.txt`;
   const special = 'Zażółć gęślą jaźń 😀 "quotes" & | % ^ Enter Tab C-c --literal';
   const command = `$s = '${special}'; [IO.File]::WriteAllText((Join-Path (Get-Location) 'runtime/${outputName}'), $s); Write-Output $s`;
-  await call('send_text', { session_id: tab.session_id, text: command, enter: true });
+  const sent = await call('send_text', { session_id: tab.session_id, text: command, enter: true, read_after_ms: 250 });
+  assert.equal(typeof sent.output?.content, 'string');
+  const history = new DatabaseSync(join(root, 'runtime', 'interactions.sqlite'), { readOnly: true });
+  try {
+    const entry = history.prepare('SELECT output, mode FROM interactions WHERE tool = ? AND command = ? ORDER BY id DESC LIMIT 1')
+      .get('send_text', command);
+    assert.equal(entry?.output, sent.output.content);
+    assert.equal(entry.mode, doctor.mode);
+  } finally { history.close(); }
+  steps.push('read_after_ms and SQLite command/output');
   await waitForOutput(tab.session_id, special);
   const { readFile } = await import('node:fs/promises');
   const fileDeadline = Date.now() + 10000;

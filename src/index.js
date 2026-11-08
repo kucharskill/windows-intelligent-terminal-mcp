@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { createServer } from './server.js';
 import { createTerminal, inspectSystem } from './terminal.js';
 import { launchAdmin, connectToLauncher } from './elevation.js';
+import { openHistory } from './history.js';
 
 const help = `Intelligent Terminal MCP
   node src/index.js             MCP stdio, bieżące uprawnienia
@@ -31,7 +32,9 @@ async function runSession(input, output, system, operation) {
     }
     return;
   }
-  const handle = serveStdio(() => createServer(terminal), {
+  const history = openHistory(terminal.mode);
+  if (history) process.once('exit', history.close);
+  const handle = serveStdio(() => createServer(terminal, { history }), {
     transport: new StdioServerTransport(input, output),
     onerror: error => console.error(error.message),
   });
