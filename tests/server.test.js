@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createServer } from '../src/server.js';
 
-async function fixture(t) {
+async function fixture(t, options) {
   const calls = [];
   const terminal = new Proxy({ mode: 'user' }, { get: (object, key) => key in object ? object[key] : async values => { calls.push({ key, values }); return key === 'captureTab' ? { data: 'iVBORw==', mimeType: 'image/png', width: 1, height: 1 } : { ok: true }; } });
-  const server = createServer(terminal);
+  const server = createServer(terminal, options);
   const client = new Client({ name: 'contract-test', version: '1' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -14,6 +14,23 @@ async function fixture(t) {
   t.after(async () => { await client.close(); await server.close(); });
   return { client, calls };
 }
+
+test('history queries do not record themselves', async t => {
+  const recorded = [];
+  const history = {
+    list: ({ id }) => {
+      if (id === 1) throw new Error('history unavailable');
+      return { entries: [] };
+    },
+    record: name => recorded.push(name),
+  };
+  const { client } = await fixture(t, { history });
+  const listed = await client.callTool({ name: 'list_history', arguments: {} });
+  assert.deepEqual(JSON.parse(listed.content[0].text).entries, []);
+  assert.equal((await client.callTool({ name: 'list_history', arguments: { id: 1 } })).isError, true);
+  await client.callTool({ name: 'list_windows', arguments: {} });
+  assert.deepEqual(recorded, ['list_windows']);
+});
 
 test('MCP rejects missing target, bad GUID, NUL, oversized text and unknown keys before mutation', async t => {
   const { client, calls } = await fixture(t);

@@ -43,7 +43,9 @@ export function createServer(terminal, { history } = {}) {
         failure = error.message;
         return { isError: true, content: [{ type: 'text', text: failure }] };
       } finally {
-        history?.record(name, values, timestamp, result, failure, name === 'set_project_context' ? result?.project_cwd ?? project : project);
+        if (name !== 'list_history') {
+          history?.record(name, values, timestamp, result, failure, name === 'set_project_context' ? result?.project_cwd ?? project : project);
+        }
       }
     });
   }
