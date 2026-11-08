@@ -67,6 +67,9 @@ export function createServer(terminal, { history } = {}) {
       tool: z.string().min(1).max(128).optional(), status: z.enum(['ok', 'error', 'read_error']).optional(),
       id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       last: z.number().int().min(1).max(50).default(10), include_output: z.boolean().default(false),
+      output_max_chars: z.number().int().min(1).max(20000).optional().describe(
+        'Return up to this many characters from the end of the saved output. Requires id and include_output=true. The default is 2000.',
+      ),
     });
   tool('doctor', 'doctor', 'Check installation, version, running processes, privileges and API connection. Reports when admin access requires a separate UAC connection. Does not install hooks or change settings.');
   tool('list_windows', 'listWindows', 'List windows at this privilege level. Returns an empty list when no matching Terminal process is running.');

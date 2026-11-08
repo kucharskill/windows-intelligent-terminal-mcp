@@ -117,7 +117,10 @@ export function openHistory(mode, { path = defaultPath, warn = console.error } =
       }
     },
     list({ start_at, end_at, context_id, project_cwd, session_id, window_id, tab_id, window_title, tab_title,
-      tool, status, id, last = 10, include_output = false }) {
+      tool, status, id, last = 10, include_output = false, output_max_chars }) {
+      if (output_max_chars !== undefined && (id === undefined || !include_output)) {
+        throw new Error('output_max_chars wymaga id i include_output: true.');
+      }
       const start = start_at && new Date(start_at).toISOString();
       const end = end_at && new Date(end_at).toISOString();
       if (start && end && start >= end) throw new Error('start_at musi być wcześniejsze niż end_at.');
@@ -135,7 +138,11 @@ export function openHistory(mode, { path = defaultPath, warn = console.error } =
         parameters.push(value);
       }
       const command = id === undefined ? 'substr(command, 1, 1000) AS command, length(command) > 1000 AS command_truncated' : 'command';
-      const output = include_output ? ', substr(output, -2000) AS output, length(output) > 2000 AS output_truncated' : '';
+      const output = include_output ? ', substr(output, -?) AS output, length(output) > ? AS output_truncated' : '';
+      if (include_output) {
+        const limit = output_max_chars ?? 2000;
+        parameters.unshift(limit, limit);
+      }
       const entries = storage.db.prepare(`SELECT id, timestamp, connection_id AS context_id, project_cwd,
         tool, session_id, window_id, window_title, tab_id, tab_title, native_id, ${command}, enter_pressed, status,
         substr(error, 1, 500) AS error, output IS NOT NULL AS has_output${output}

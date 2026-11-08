@@ -50,6 +50,23 @@ test('history is optional when its directory cannot be opened', t => {
   assert.equal(readFileSync(blocker, 'utf8'), 'not a directory');
 });
 
+test('a single history entry can return more than the default output preview', t => {
+  const history = openHistory('user', fixture(t));
+  try {
+    const output = 'start\n' + '😀'.repeat(2500);
+    history.record('read_pane', {}, '2026-11-08T08:00:00.000Z', { content: output });
+
+    const { id, output: preview, output_truncated } = history.list({ include_output: true }).entries[0];
+    assert.equal(preview, '😀'.repeat(2000));
+    assert.equal(output_truncated, 1);
+    const entry = history.list({ id, include_output: true, output_max_chars: 3000 }).entries[0];
+    assert.equal(entry.output, output);
+    assert.equal(entry.output_truncated, 0);
+    assert.throws(() => history.list({ include_output: true, output_max_chars: 3000 }), /wymaga id/);
+    assert.throws(() => history.list({ id, output_max_chars: 3000 }), /wymaga id/);
+  } finally { history.close(); }
+});
+
 test('history keeps old rows and filters new entries by time, context and project at the current privilege level', t => {
   const options = fixture(t);
   const previous = openHistory('user', options);
