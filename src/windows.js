@@ -3,6 +3,7 @@ import koffi from 'koffi';
 import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 
 const kernel = koffi.load('kernel32.dll');
 const advapi = koffi.load('advapi32.dll');
@@ -24,6 +25,12 @@ const Entry = koffi.struct('TerminalMcpProcessEntry', { size: 'uint32_t', usage:
 const snapshot = kernel.func('void * __stdcall CreateToolhelp32Snapshot(uint32_t flags, uint32_t pid)');
 const firstProcess = kernel.func('bool __stdcall Process32FirstW(void *snapshot, _Inout_ TerminalMcpProcessEntry *entry)');
 const nextProcess = kernel.func('bool __stdcall Process32NextW(void *snapshot, _Inout_ TerminalMcpProcessEntry *entry)');
+const fileAttributes = kernel.func('uint32_t __stdcall GetFileAttributesW(str16 path)');
+const searchPath = kernel.func('uint32_t __stdcall SearchPathW(str16 path, str16 name, str16 extension, uint32_t size, void *buffer, void *part)');
+const versionLibrary = koffi.load('version.dll');
+const versionSize = versionLibrary.func('uint32_t __stdcall GetFileVersionInfoSizeW(str16 path, _Out_ uint32_t *handle)');
+const versionInfo = versionLibrary.func('bool __stdcall GetFileVersionInfoW(str16 path, uint32_t handle, uint32_t size, void *buffer)');
+const versionValue = versionLibrary.func('bool __stdcall VerQueryValueW(void *buffer, str16 key, _Out_ void **value, _Out_ uint32_t *size)');
 
 function checked(code, operation) {
   if (code !== 0) throw new Error(`${operation}: błąd Windows ${code}.`);
@@ -49,9 +56,66 @@ export function findInstallation() {
   const pathBuffer = Buffer.alloc(size[0] * 2);
   checked(packagePath(fullName, size, pathBuffer), 'GetPackagePathByFullName');
   const path = wide(pathBuffer, size[0]);
-  return { version: fullName.split('_')[1], path, wtcli: join(path, 'wtcli.exe'),
+  const alias = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    'Microsoft', 'WindowsApps', family, 'wtai.exe');
+  return { version: fullName.split('_')[1], path, executable: join(path, 'WindowsTerminal.exe'),
+    launcher: fileAttributes(alias) !== 0xffffffff ? alias : join(path, 'WindowsTerminal.exe'), wtcli: join(path, 'wtcli.exe'), source: 'package',
     settings: join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Packages', family, 'LocalState', 'settings.json') };
 }
+
+function pathExecutable(name) {
+  const buffer = Buffer.alloc(65536);
+  const length = searchPath(process.env.PATH || '', name, null, 32768, buffer, null);
+  return length > 0 && length < 32768 ? wide(buffer, length) : null;
+}
+
+function executableInstallation(candidate) {
+  if (!candidate) return null;
+  const path = win32.dirname(candidate);
+  const executable = join(path, 'WindowsTerminal.exe'), wtcli = join(path, 'wtcli.exe');
+  if (!existsSync(executable) || !existsSync(wtcli)) return null;
+  const size = versionSize(executable, [0]);
+  if (!size) return null;
+  const buffer = Buffer.alloc(size);
+  if (!versionInfo(executable, 0, size, buffer)) return null;
+  const value = [null], length = [0];
+  if (!versionValue(buffer, '\\VarFileInfo\\Translation', value, length) || length[0] < 4) return null;
+  const translation = koffi.decode(value[0], koffi.array('uint16_t', 2));
+  const locale = Array.from(translation, part => part.toString(16).padStart(4, '0')).join('');
+  const property = name => versionValue(buffer, `\\StringFileInfo\\${locale}\\${name}`, value, length)
+    ? wide(value[0], Math.max(0, length[0] - 1)) : null;
+  if (property('ProductName') !== 'Intelligent Terminal') return null;
+  return { path, executable, wtcli, version: property('FileVersion'), settings: null };
+}
+
+export function createITExecutableResolver({
+  packaged = findInstallation, describe = executableInstallation, search = pathExecutable,
+  exists = existsSync, now = Date.now, path = () => process.env.PATH || '',
+} = {}) {
+  let cached;
+  return function getITExecutable(processes = []) {
+    const currentPath = path();
+    if (cached && cached.path === currentPath && now() - cached.time < 5000 &&
+        exists(cached.result.executable) && exists(cached.result.wtcli)) return cached.result;
+    let result = packaged();
+    if (!result) {
+      for (const process of processes) {
+        result = describe(process.path);
+        if (result) { result.source = 'process'; break; }
+      }
+    }
+    if (!result) {
+      for (const name of ['wtai.exe', 'WindowsTerminal.exe', 'wtcli.exe']) {
+        result = describe(search(name));
+        if (result) { result.source = 'path'; break; }
+      }
+    }
+    cached = result ? { result, path: currentPath, time: now() } : null;
+    return result;
+  };
+}
+
+export const getITExecutable = createITExecutableResolver();
 
 export function processInfo(pid) {
   const handle = openProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
@@ -73,8 +137,7 @@ export function processInfo(pid) {
 
 export function inspectSystem(signal) {
   signal?.throwIfAborted();
-  const installation = findInstallation();
-  const processes = [];
+  const candidates = [];
   const handle = snapshot(2, 0); // TH32CS_SNAPPROCESS, includes names even if token access is denied.
   if (!handle || handle === invalidHandle) throw new Error(`Nie można odczytać procesów Windows: ${lastError()}.`);
   try {
@@ -83,13 +146,16 @@ export function inspectSystem(signal) {
       do {
         if (entry.name.toLowerCase() !== 'windowsterminal.exe') continue;
         const info = processInfo(entry.pid);
-        const identified = Boolean(installation && info.path && win32.dirname(info.path).toLowerCase() === installation.path.toLowerCase());
-        if (identified || !info.path) processes.push({ pid: entry.pid, ...info, identified });
+        candidates.push({ pid: entry.pid, ...info });
       } while (nextProcess(handle, entry));
       const error = lastError();
       if (error !== 18) throw new Error(`Niepełny odczyt procesów Windows: ${error}.`); // ERROR_NO_MORE_FILES
     } else if (lastError() !== 18) throw new Error(`Nie można odczytać procesów Windows: ${lastError()}.`);
   } finally { closeHandle(handle); }
+  const installation = getITExecutable(candidates);
+  const processes = candidates.map(info => ({ ...info, identified: Boolean(installation && info.path &&
+    win32.dirname(info.path).toLowerCase() === installation.path.toLowerCase()) }))
+    .filter(info => info.identified || !info.path);
   signal?.throwIfAborted();
   return { installation, elevated: processInfo(process.pid).elevated, processes };
 }
@@ -163,6 +229,16 @@ const ExecuteInfo = koffi.struct('TerminalMcpExecuteInfo', { cbSize: 'uint32_t',
 const executeElevated = shell.func('bool __stdcall ShellExecuteExW(_Inout_ TerminalMcpExecuteInfo *info)');
 const waitProcess = kernel.func('uint32_t __stdcall WaitForSingleObject(void *handle, uint32_t milliseconds)');
 const exitCode = kernel.func('bool __stdcall GetExitCodeProcess(void *handle, _Out_ uint32_t *code)');
+const processId = kernel.func('uint32_t __stdcall GetProcessId(void *handle)');
+
+export async function launchTerminalWindow(executable) {
+  const info = { cbSize: koffi.sizeof(ExecuteInfo), fMask: 0x40 | 0x100 | 0x400,
+    lpVerb: 'open', lpFile: executable, lpParameters: '-w new', nShow: 1 };
+  const succeeded = await promisify(executeElevated.async)(info);
+  if (!succeeded) throw new Error('Windows nie uruchomił nowego okna Intelligent Terminal.');
+  try { return { pid: info.hProcess ? processId(info.hProcess) : null }; }
+  finally { if (info.hProcess) closeHandle(info.hProcess); }
+}
 
 export async function launchElevatedNode(script, pipe, token, operation) {
   // Paths and IDs are internal arguments. Windows paths cannot contain quotes.

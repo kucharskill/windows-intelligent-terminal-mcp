@@ -5,6 +5,31 @@ import { createTerminal } from '../src/terminal.js';
 const installed = { elevated: false, installation: { version: 'test', wtcli: process.execPath }, processes: [] };
 const active = { ...installed, processes: [{ pid: 1, identified: true, elevated: false }] };
 
+test('start_window launches once without an existing terminal and returns its new API window', async () => {
+  let inspections = 0, launches = 0;
+  const installation = { ...installed.installation, executable: 'IT.exe' };
+  const terminal = createTerminal(installed, {
+    inspect: async () => ({ ...(inspections++ === 0 ? installed : active), installation }),
+    launch: async executable => { assert.equal(executable, 'IT.exe'); launches++; return { pid: 123 }; },
+    execute: async () => ({ stdout: '{"windows":[{"window_id":7}]}' }),
+  });
+  const result = await terminal.startWindow();
+  assert.equal(result.window_id, 7);
+  assert.equal(result.started, true);
+  assert.equal(launches, 1);
+});
+
+test('launch failure is returned without retrying', async () => {
+  let launches = 0;
+  const system = { ...installed, installation: { ...installed.installation, executable: 'IT.exe' } };
+  const terminal = createTerminal(system, {
+    inspect: async () => system,
+    launch: async () => { launches++; throw new Error('launch failed'); },
+  });
+  await assert.rejects(terminal.startWindow(), /launch failed/);
+  assert.equal(launches, 1);
+});
+
 test('empty user list does not launch CLI even when only admin Terminal is running', async () => {
   let launches = 0;
   const system = { ...installed, processes: [{ pid: 2, identified: true, elevated: true }] };

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeKeys } from './keys.js';
-import { inspectSystem, listNativeWindows, changeWindowState } from './windows.js';
+import { inspectSystem, listNativeWindows, changeWindowState, launchTerminalWindow } from './windows.js';
 import { listCaptureTabs, captureTab } from './capture.js';
 export { inspectSystem } from './windows.js';
 
@@ -12,7 +12,7 @@ const run = promisify(execFile);
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
 const fullBufferLineLimit = 2147483647; // Maximum signed 32-bit line limit accepted by wtcli.
 
-export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run } = {}) {
+export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run, launch = launchTerminalWindow } = {}) {
   const mode = initialSystem.elevated ? 'admin' : 'user';
   const shutdown = new AbortController();
   const timeoutMs = 15000;
@@ -96,6 +96,35 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   }
   const flags = (values, mapping) => Object.entries(mapping).flatMap(([key, flag]) => values[key] === undefined ? [] : [flag, String(values[key])]);
   const mutate = (args, options) => cli(args, { ...options, mutation: true });
+  async function startWindow(_, options) {
+    const { installation } = options.system;
+    if (!installation?.executable) throw new Error('Nie znaleziono pliku wykonywalnego Microsoft Intelligent Terminal.');
+    const before = availability(options.system).active ? await listWindows(options) : { windows: [] };
+    const existing = new Set(before.windows.map(window => window.window_id));
+    options.signal?.throwIfAborted();
+    const launched = await launch(installation.launcher || installation.executable);
+    const deadline = Date.now() + 10000;
+    let lastError;
+    while (Date.now() < deadline) {
+      if (options.signal?.aborted || shutdown.signal.aborted) {
+        throw new Error('Oczekiwanie anulowane. Okno mogło już zostać uruchomione. Nie ponawiaj automatycznie.');
+      }
+      const system = await inspect(options.signal);
+      try {
+        const { windows } = await listWindows({ ...options, system });
+        const created = windows.filter(window => !existing.has(window.window_id));
+        if (created.length) {
+          return { mode, started: true, pid: launched.pid, windows: created,
+            ...(created.length === 1 ? { window_id: created[0].window_id } :
+              { note: 'Several new windows appeared. List terminals to identify the intended window.' }) };
+        }
+      } catch (error) { lastError = error.message; }
+      await delay(200);
+    }
+    return { mode, started: true, pid: launched.pid, pending: true, windows: [],
+      note: 'The launch was submitted, but no new API window was confirmed. Check list_windows or doctor before retrying.',
+      ...(lastError ? { error: lastError } : {}) };
+  }
   async function readPane({ session_id, max_lines = 200, last_prompt = false }, options) {
     const capture = (limit, ...flags) => cli(['capture-pane', '-t', session_id, '-l', String(limit), ...flags], options);
     if (last_prompt) return capture(max_lines, '--last-prompt');
@@ -128,7 +157,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     }
   }
   const api = {
-    mode, close: () => shutdown.abort(), doctor, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
+    mode, close: () => shutdown.abort(), doctor, startWindow, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
     listNativeWindows: async (_, options) => ({ mode, windows: listNativeWindows(options.system) }),
     listCaptureTabs: async (values, options) => ({ mode, ...listCaptureTabs(options.system, values) }),
     captureTab: async (values, options) => ({ mode, ...await captureTab(options.system, values,
@@ -167,7 +196,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),
     focusPane: async ({ session_id }, options) => mutate(['focus-pane', '-t', session_id], options),
   };
-  const mutating = new Set(['sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane', 'setWindowState', 'captureTab']);
+  const mutating = new Set(['startWindow', 'sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane', 'setWindowState', 'captureTab']);
   let mutations = Promise.resolve();
   // One fresh OS snapshot per tool call, shared by its CLI sub-operations.
   for (const [name, method] of Object.entries(api)) {

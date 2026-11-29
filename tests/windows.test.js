@@ -1,6 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectSystem, processInfo, listNativeWindows, changeWindowState } from '../src/windows.js';
+import { inspectSystem, processInfo, listNativeWindows, changeWindowState, createITExecutableResolver, findInstallation } from '../src/windows.js';
+
+test('native fallback reads the product metadata of an installed Intelligent Terminal', t => {
+  const installation = findInstallation();
+  if (!installation) return t.skip('Intelligent Terminal is not installed.');
+  const resolve = createITExecutableResolver({ packaged: () => null, search: () => installation.executable });
+  const fromPath = resolve([]);
+  assert.equal(fromPath?.source, 'path');
+  assert.equal(fromPath.executable, installation.executable);
+  const fromProcess = createITExecutableResolver({ packaged: () => null })([{ path: installation.executable }]);
+  assert.equal(fromProcess?.source, 'process');
+});
+
+test('executable discovery caches valid results and rechecks expired or removed files', () => {
+  let clock = 0, checks = 0, present = true;
+  const installation = { executable: 'IT.exe', wtcli: 'wtcli.exe' };
+  const resolve = createITExecutableResolver({
+    packaged: () => { checks++; return installation; }, exists: () => present,
+    now: () => clock, path: () => 'path',
+  });
+  assert.equal(resolve(), installation);
+  assert.equal(resolve(), installation);
+  assert.equal(checks, 1);
+  clock = 5000;
+  resolve();
+  assert.equal(checks, 2);
+  present = false;
+  resolve();
+  assert.equal(checks, 3);
+});
+
+test('discovery falls back to verified running executables and then PATH without caching misses', () => {
+  const queries = [];
+  const resolve = createITExecutableResolver({
+    packaged: () => null, describe: candidate => candidate === 'IT.exe'
+      ? { executable: candidate, wtcli: 'wtcli.exe' } : null,
+    search: name => { queries.push(name); return name === 'wtai.exe' ? 'IT.exe' : null; },
+    exists: () => false,
+  });
+  assert.equal(resolve([{ path: 'IT.exe' }]).source, 'process');
+  assert.equal(queries.length, 0);
+  assert.equal(resolve([{ path: 'ordinary-WT.exe' }]).source, 'path');
+  assert.deepEqual(queries, ['wtai.exe']);
+});
 
 test('native inspection identifies its own token and process without launching a shell', () => {
   const current = processInfo(process.pid);

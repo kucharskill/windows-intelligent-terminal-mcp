@@ -32,6 +32,17 @@ test('history queries do not record themselves', async t => {
   assert.deepEqual(recorded, ['list_windows']);
 });
 
+test('start_window can be called without an existing pane and is advertised as a mutation', async t => {
+  const { client, calls } = await fixture(t);
+  const { tools } = await client.listTools();
+  const tool = tools.find(tool => tool.name === 'start_window');
+  assert.equal(tool.annotations.readOnlyHint, false);
+  assert.equal(tool.annotations.idempotentHint, false);
+  const result = await client.callTool({ name: 'start_window', arguments: {} });
+  assert(!result.isError);
+  assert.equal(calls[0].key, 'startWindow');
+});
+
 test('MCP rejects missing target, bad GUID, NUL, oversized text and unknown keys before mutation', async t => {
   const { client, calls } = await fixture(t);
   const session_id = '11111111-2222-4333-8444-555555555555';

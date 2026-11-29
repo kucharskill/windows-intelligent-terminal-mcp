@@ -37,6 +37,7 @@ To run from a source checkout, use `npm ci` followed by `node src/index.js`. The
 | Tools | Purpose |
 | --- | --- |
 | `doctor` | Check installation, API connectivity and privileges |
+| `start_window` | Open a new terminal window, including when no window is running |
 | `list_windows`, `list_tabs`, `list_panes`, `list_terminals` | Inspect the window, tab and pane tree |
 | `list_profiles`, `active_pane`, `pane_status` | Inspect profiles and pane state |
 | `send_text`, `send_keys`, `read_pane` | Interact with a shell or terminal application |
@@ -45,7 +46,11 @@ To run from a source checkout, use `npm ci` followed by `node src/index.js`. The
 | `list_capture_tabs`, `capture_tab` | Select a tab for a PNG screenshot |
 | `set_project_context`, `list_history` | Identify the project and retrieve interaction history |
 
-List panes first and use the returned session GUID for input and output operations. For example, these are arguments to `send_text`:
+Use `start_window` with empty arguments to open a new window using the default profile. It returns `window_id` when one new API window is confirmed. Then call `list_panes` with that window ID and use its session GUID for input and output. If launch is reported as pending, check `list_windows` before submitting another launch.
+
+Executable discovery checks the installed Release package, verified running process paths, and PATH entries such as `wtai.exe`. The result is cached for up to five seconds and rechecked if the executable disappears or PATH changes. The `doctor` response includes the executable path and discovery source. PATH and process candidates must have the Intelligent Terminal product name and a sibling `wtcli.exe`. API compatibility still depends on the supported Release protocol.
+
+For example, these are arguments to `send_text`:
 
 ```json
 {
