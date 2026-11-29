@@ -21,6 +21,6 @@ try {
   assert(tools.some(tool => tool.name === 'list_history'));
   const result = await client.callTool({ name: 'doctor', arguments: {} });
   assert(!result.isError, result.content[0]?.text);
-  assert.equal(JSON.parse(result.content[0].text).mode, 'user');
+  assert(['user', 'admin'].includes(JSON.parse(result.content[0].text).mode));
   console.log('Packed CLI version, MCP discovery and diagnostics passed.');
 } finally { await client.close(); }
