@@ -9,29 +9,28 @@ The server connects to the Release package of Microsoft Intelligent Terminal, a 
 Requires Windows, Node.js 24 or later, and an installed Microsoft Intelligent Terminal Release package. Windows x64 with Node.js 24.22.0 and Intelligent Terminal 0.3.3083.0 has been tested. Screenshots require Windows 10 version 1903 or later.
 
 ```powershell
-git clone https://github.com/kucharskill/windows-intelligent-terminal-mcp.git
-cd windows-intelligent-terminal-mcp
-npm ci
-npm run doctor
-npm run list
+npx -y --prefer-online windows-intelligent-terminal-mcp@latest --doctor
+npx -y --prefer-online windows-intelligent-terminal-mcp@latest --list
 ```
 
-Open Intelligent Terminal before using its tools. Installation and API discovery happen automatically. Keep npm optional dependencies enabled so the prebuilt native binaries are installed. The included `.npmrc` disables installation scripts.
+Open Intelligent Terminal before using its tools. Installation and API discovery happen automatically. Keep npm optional dependencies enabled so the prebuilt native binaries are installed.
 
-Configure your MCP client to run Node directly with an absolute path to `src/index.js`:
+Configure your MCP client to launch the package through npx:
 
 ```json
 {
   "mcpServers": {
     "windows-intelligent-terminal": {
-      "command": "node",
-      "args": ["C:\\tools\\windows-intelligent-terminal-mcp\\src\\index.js"]
+      "command": "npx",
+      "args": ["-y", "--prefer-online", "windows-intelligent-terminal-mcp@latest"]
     }
   }
 }
 ```
 
-Adapt the enclosing configuration format to your MCP client. The process communicates over stdio. Restart the connection after updating the checkout.
+Adapt the enclosing configuration format to your MCP client. Use `npx.cmd` if its Windows launcher requires the full command name. The process communicates over stdio. Each new launch checks npm for the latest version. Running connections keep their loaded code until restarted.
+
+To run from a source checkout, use `npm ci` followed by `node src/index.js`. The checkout's `.npmrc` disables dependency installation scripts.
 
 ## Terminal tools
 
@@ -112,7 +111,7 @@ Minimized windows must be restored explicitly with `set_window_state`. Screensho
 - Input is limited to 12,000 characters per call. CLI calls time out after 15 seconds. After an input timeout, inspect the pane before retrying because the input may already have arrived.
 - Match key presses to the active program. Full-screen applications can require the `application` keymap.
 
-If Windows opens a plain console when Intelligent Terminal is selected as its default terminal, see the standalone [Intelligent Terminal default console fix](fixes/intelligent-terminal-default-console/README.md). It has its own PowerShell installer and removal instructions and works independently of this MCP server.
+If Windows opens a plain console when Intelligent Terminal is selected as its default terminal, see the standalone [Intelligent Terminal default console fix](https://github.com/kucharskill/windows-intelligent-terminal-mcp/tree/main/fixes/intelligent-terminal-default-console). It has its own PowerShell installer and removal instructions and works independently of this MCP server.
 
 ## License
 

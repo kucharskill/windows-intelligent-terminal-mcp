@@ -1,0 +1,25 @@
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+
+const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+const archive = resolve('.tmp', 'releases', `${pkg.name}-${pkg.version}.tgz`);
+const destination = resolve('.tmp', 'packed');
+execFileSync(process.execPath, [process.env.npm_execpath, 'install', '--prefix', destination,
+  '--ignore-scripts', '--no-audit', '--no-fund', archive], { stdio: 'inherit' });
+const entry = join(destination, 'node_modules', pkg.name, 'src', 'index.js');
+assert.equal(execFileSync(process.execPath, [entry, '--version'], { cwd: destination, encoding: 'utf8' }).trim(), pkg.version);
+const client = new Client({ name: 'packed-package-check', version: '1' });
+const transport = new StdioClientTransport({ command: process.execPath, args: [entry], cwd: destination, stderr: 'pipe' });
+await client.connect(transport);
+try {
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 21);
+  assert(tools.some(tool => tool.name === 'list_history'));
+  const result = await client.callTool({ name: 'list_windows', arguments: {} });
+  assert(!result.isError, result.content[0]?.text);
+  console.log('Packed CLI version, MCP discovery and window listing passed.');
+} finally { await client.close(); }

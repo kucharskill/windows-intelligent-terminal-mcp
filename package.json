@@ -1,7 +1,17 @@
 {
-  "name": "intelligent-terminal-mcp",
+  "name": "windows-intelligent-terminal-mcp",
   "version": "0.2.0",
-  "private": true,
+  "bin": {
+    "windows-intelligent-terminal-mcp": "src/index.js"
+  },
+  "files": [
+    "src/",
+    "docs/keyboard.md",
+    "docs/examples/mc.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,8 +34,12 @@
     "start:admin": "node src/index.js --admin",
     "list": "node src/index.js --list",
     "doctor": "node src/index.js --doctor",
-    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/history.js && node --check src/elevation.js && node --check src/keys.js && node --check src/windows.js && node --check src/capture.js",
-    "test": "node --test tests/*.test.js"
+    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/history.js && node --check src/elevation.js && node --check src/keys.js && node --check src/windows.js && node --check src/capture.js && node --check scripts/automatic-release.mjs && node --check scripts/prepare-release.mjs && node --check scripts/publish-release.mjs && node --check scripts/check-packed.mjs",
+    "test": "node --test tests/*.test.js",
+    "release:auto": "node scripts/automatic-release.mjs",
+    "release:prepare": "node scripts/prepare-release.mjs",
+    "release:publish": "node scripts/publish-release.mjs",
+    "release:check": "node scripts/check-packed.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",

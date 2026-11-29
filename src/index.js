@@ -1,17 +1,20 @@
+#!/usr/bin/env node
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import packageInfo from '../package.json' with { type: 'json' };
 import { parseArgs } from 'node:util';
 import { createServer } from './server.js';
 import { createTerminal, inspectSystem } from './terminal.js';
 import { launchAdmin, connectToLauncher } from './elevation.js';
 import { openHistory } from './history.js';
 
-const help = `Intelligent Terminal MCP
-  node src/index.js             MCP stdio, bieżące uprawnienia
-  node src/index.js --admin     MCP stdio jako administrator, UAC raz na połączenie
-  node src/index.js --list      jednorazowa lista okien
-  node src/index.js --doctor    diagnostyka instalacji i połączenia
-  --admin można łączyć z --list lub --doctor.
-Uruchom Intelligent Terminal przed wywołaniem narzędzi. Brak modyfikacji ustawień Codexa.`;
+const help = `Windows Intelligent Terminal MCP
+  windows-intelligent-terminal-mcp             MCP over stdio
+  windows-intelligent-terminal-mcp --admin     Administrator connection with UAC
+  windows-intelligent-terminal-mcp --list      List open terminal windows
+  windows-intelligent-terminal-mcp --doctor    Check installation and connection
+  windows-intelligent-terminal-mcp --version   Print package version
+Combine --admin with --list or --doctor to inspect elevated terminals.
+Start Microsoft Intelligent Terminal before calling terminal tools.`;
 
 async function runSession(input, output, system, operation) {
   const terminal = createTerminal(system);
@@ -51,10 +54,12 @@ async function runSession(input, output, system, operation) {
 
 try {
   const { values } = parseArgs({ options: {
-    admin: { type: 'boolean' }, list: { type: 'boolean' }, doctor: { type: 'boolean' }, help: { type: 'boolean' },
+    admin: { type: 'boolean' }, list: { type: 'boolean' }, doctor: { type: 'boolean' }, help: { type: 'boolean' }, version: { type: 'boolean' },
     'elevated-pipe': { type: 'string' }, token: { type: 'string' }, operation: { type: 'string' },
   } });
-  if (values.help) {
+  if (values.version) {
+    console.log(packageInfo.version);
+  } else if (values.help) {
     console.log(help);
   } else {
     if (process.platform !== 'win32') throw new Error('Ta aplikacja wymaga Windows.');
