@@ -3,6 +3,14 @@
   "version": "0.2.0",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kucharskill/windows-intelligent-terminal-mcp.git"
+  },
+  "homepage": "https://github.com/kucharskill/windows-intelligent-terminal-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/kucharskill/windows-intelligent-terminal-mcp/issues"
+  },
   "description": "Local MCP server for Microsoft Intelligent Terminal",
   "type": "module",
   "engines": {
