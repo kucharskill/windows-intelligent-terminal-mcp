@@ -6,6 +6,7 @@ import { createServer } from './server.js';
 import { createTerminal, inspectSystem } from './terminal.js';
 import { launchAdmin, connectToLauncher } from './elevation.js';
 import { openHistory } from './history.js';
+import { createAdminClient } from './admin-client.js';
 
 const help = `Windows Intelligent Terminal MCP
   windows-intelligent-terminal-mcp             MCP over stdio
@@ -16,9 +17,10 @@ const help = `Windows Intelligent Terminal MCP
 Combine --admin with --list or --doctor to inspect elevated terminals.
 Start Microsoft Intelligent Terminal before calling terminal tools.`;
 
-async function runSession(input, output, system, operation) {
-  const terminal = createTerminal(system);
-  const stop = () => terminal.close();
+async function runSession(input, output, system, operation, lazyAdmin = false) {
+  const admin = lazyAdmin ? createAdminClient() : null;
+  const terminal = admin ? { mode: 'admin', close() {} } : createTerminal(system);
+  const stop = () => { terminal.close(); void admin?.close(); };
   input.once('end', stop);
   input.once('close', stop);
   if (operation !== 'serve') {
@@ -35,9 +37,9 @@ async function runSession(input, output, system, operation) {
     }
     return;
   }
-  const history = openHistory(terminal.mode);
+  const history = admin ? null : openHistory(terminal.mode);
   if (history) process.once('exit', history.close);
-  const handle = serveStdio(() => createServer(terminal, { history }), {
+  const handle = serveStdio(() => createServer(terminal, { history, forwardTool: admin?.call }), {
     transport: new StdioServerTransport(input, output),
     onerror: error => console.error(error.message),
   });
@@ -55,6 +57,7 @@ async function runSession(input, output, system, operation) {
 try {
   const { values } = parseArgs({ options: {
     admin: { type: 'boolean' }, list: { type: 'boolean' }, doctor: { type: 'boolean' }, help: { type: 'boolean' }, version: { type: 'boolean' },
+    'admin-launcher': { type: 'boolean' },
     'elevated-pipe': { type: 'string' }, token: { type: 'string' }, operation: { type: 'string' },
   } });
   if (values.version) {
@@ -74,7 +77,9 @@ try {
     } else {
       if (values.token || values.operation) throw new Error('Parametry wewnętrzne wymagają --elevated-pipe.');
       const operation = values.doctor ? 'doctor' : values.list ? 'list' : 'serve';
-      if (values.admin && !system.elevated) launchAdmin(operation);
+      if (values['admin-launcher'] && !system.elevated) launchAdmin(operation);
+      else if (values.admin && !system.elevated && operation === 'serve') await runSession(process.stdin, process.stdout, system, operation, true);
+      else if (values.admin && !system.elevated) launchAdmin(operation);
       else await runSession(process.stdin, process.stdout, system, operation);
     }
   }

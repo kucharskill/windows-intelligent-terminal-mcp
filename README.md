@@ -83,7 +83,7 @@ Keys execute in array order. Names follow W3C KeyboardEvent.key, with API-specif
 
 ## Administrator sessions
 
-User and administrator connections have separate terminal lists and identifiers. Add `--admin` to the MCP launch arguments to control elevated terminals. Approve UAC once when the connection starts. Allow at least 130 seconds for client startup if it includes an interactive UAC prompt.
+User and administrator connections have separate terminal lists and identifiers. Add `--admin` to the MCP launch arguments to control elevated terminals. Initialization, tool discovery and ping do not prompt for UAC. The first tool call requests elevation; subsequent calls reuse that administrator process until the connection closes. Allow at least 130 seconds for tool calls that may include the interactive UAC prompt. CLI operations `--admin --list` and `--admin --doctor` request elevation immediately.
 
 The elevated connection closes with its client. A new connection may require UAC again. `doctor` and `list_windows` report when a separate administrator connection is needed.
 

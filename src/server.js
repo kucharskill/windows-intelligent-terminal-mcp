@@ -17,7 +17,7 @@ const readAfter = z.number().int().min(0).max(5000).optional().describe(
   'Omit for acknowledgement only. Set to 0–5000 to capture up to 200 buffer lines after this delay in milliseconds. See read_pane for buffer_line_count. This does not wait for command completion.',
 );
 
-export function createServer(terminal, { history } = {}) {
+export function createServer(terminal, { history, forwardTool } = {}) {
   const contextId = history?.contextId ?? randomUUID();
   let projectDirectory = null;
   const server = new McpServer({ name: 'intelligent-terminal-mcp', version: packageInfo.version }, {
@@ -28,6 +28,10 @@ export function createServer(terminal, { history } = {}) {
       description, inputSchema: z.object(shape).strict(),
       annotations: { readOnlyHint: readOnly, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: !readOnly },
     }, async (values, context) => {
+      if (forwardTool) {
+        try { return await forwardTool(name, values, context?.signal); }
+        catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
+      }
       const timestamp = new Date().toISOString();
       const project = projectDirectory;
       let result, failure;
