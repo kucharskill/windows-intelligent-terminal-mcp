@@ -1,3 +1,6 @@
 runtime/
 temp/
 node_modules/
+.local/
+.tmp/
+AGENTS.md
