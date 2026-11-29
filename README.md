@@ -30,6 +30,9 @@ Configure your MCP client to launch the package through npx:
 
 Adapt the enclosing configuration format to your MCP client. Use `npx.cmd` if its Windows launcher requires the full command name. The process communicates over stdio. Each new launch checks npm for the latest version. Running connections keep their loaded code until restarted.
 
+> [!TIP]
+> To limit the impact of duplicate and orphaned MCP processes in Codex and Claude Code, we recommend running this server through [mcpLazyProxy](https://github.com/kucharskill/mcpLazyProxy).
+
 To run from a source checkout, use `npm ci` followed by `node src/index.js`. The checkout's `.npmrc` disables dependency installation scripts.
 
 ## Terminal tools
