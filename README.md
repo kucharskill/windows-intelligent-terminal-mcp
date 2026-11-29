@@ -15,18 +15,24 @@ npx -y --prefer-online windows-intelligent-terminal-mcp@latest --list
 
 Open Intelligent Terminal before using its tools. Installation and API discovery happen automatically. Keep npm optional dependencies enabled so the prebuilt native binaries are installed.
 
-Configure your MCP client to launch the package through npx:
+Configure your MCP client to launch the package through npx. Include the optional administrator connection if you need to control elevated terminals:
 
 ```json
 {
   "mcpServers": {
-    "windows-intelligent-terminal": {
+    "intelligent-terminal": {
       "command": "npx",
       "args": ["-y", "--prefer-online", "windows-intelligent-terminal-mcp@latest"]
+    },
+    "intelligent-terminal-admin": {
+      "command": "npx",
+      "args": ["-y", "--prefer-online", "windows-intelligent-terminal-mcp@latest", "--admin"]
     }
   }
 }
 ```
+
+Use `intelligent-terminal` for ordinary terminals and `intelligent-terminal-admin` for administrator terminals. Both connections initialize and expose their tools without UAC. The administrator connection requests UAC approval on its first tool call and reuses the elevated process until the connection closes. Allow at least 130 seconds for tool calls that may wait for UAC approval. Each connection has its own terminal list and identifiers.
 
 Adapt the enclosing configuration format to your MCP client. Use `npx.cmd` if its Windows launcher requires the full command name. The process communicates over stdio. Each new launch checks npm for the latest version. Running connections keep their loaded code until restarted.
 
