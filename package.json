@@ -1,6 +1,6 @@
 {
   "name": "windows-intelligent-terminal-mcp",
-  "version": "0.2.0",
+  "version": "0.2.6",
   "bin": {
     "windows-intelligent-terminal-mcp": "src/index.js"
   },
