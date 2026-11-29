@@ -25,6 +25,7 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: npm install --global npm@12.2.0
+      - run: npm ci
       - run: npm run release:auto
         env:
           GITHUB_TOKEN: ${{ github.token }}
