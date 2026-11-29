@@ -1,16 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { openHistory } from '../src/history.js';
+import { openHistory, migrateHistory } from '../src/history.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'terminal-history-'));
+  const base = fileURLToPath(new URL('../.tmp/tests/', import.meta.url));
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, 'terminal-history-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, path: join(dir, 'interactions.sqlite'), warn: () => {} };
 }
+
+test('history migration copies a live database once without overwriting newer history', t => {
+  const options = fixture(t);
+  const destination = join(options.dir, 'new-location', 'interactions.sqlite');
+  const source = openHistory('user', options);
+  try {
+    source.record('send_text', { text: 'before migration' }, '2026-11-29T10:00:00.000Z');
+    migrateHistory(options.path, destination);
+    const migrated = openHistory('user', { ...options, path: destination });
+    try {
+      assert.equal(migrated.list({}).entries[0].command, 'before migration');
+      migrated.record('send_text', { text: 'new history' }, '2026-11-29T11:00:00.000Z');
+      migrateHistory(options.path, destination);
+      assert.deepEqual(migrated.list({}).entries.map(row => row.command), ['new history', 'before migration']);
+      assert.equal(source.list({}).entries.length, 1);
+    } finally { migrated.close(); }
+  } finally { source.close(); }
+});
 
 test('corrupt database is preserved and the replacement keeps separate command and output fields', t => {
   const options = fixture(t);

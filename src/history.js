@@ -1,10 +1,29 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, renameSync, rmdirSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 
-const defaultPath = fileURLToPath(new URL('../runtime/interactions.sqlite', import.meta.url));
+export const historyPath = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+  'windows-intelligent-terminal-mcp', 'history', 'interactions.sqlite');
+const legacyPath = fileURLToPath(new URL('../runtime/interactions.sqlite', import.meta.url));
+
+export function migrateHistory(source, destination) {
+  if (existsSync(destination) || !existsSync(source)) return;
+  mkdirSync(dirname(destination), { recursive: true });
+  const staging = destination + '.migration-' + randomUUID();
+  const db = new DatabaseSync(source, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare('VACUUM INTO ?').run(staging);
+    try { linkSync(staging, destination); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+  } finally {
+    db.close();
+    if (existsSync(staging)) unlinkSync(staging);
+  }
+}
 
 function open(path) {
   const db = new DatabaseSync(path);
@@ -70,11 +89,18 @@ function recover(path) {
   } finally { rmdirSync(lock); }
 }
 
-export function openHistory(mode, { path = defaultPath, warn = console.error } = {}) {
+export function openHistory(mode, { path = historyPath, warn = console.error } = {}) {
   const connectionId = randomUUID();
   let storage;
   try {
     mkdirSync(dirname(path), { recursive: true });
+    if (path === historyPath) {
+      try { migrateHistory(legacyPath, path); }
+      catch (error) {
+        warn(`History migration failed; using the original database. ${error.message}`);
+        path = legacyPath;
+      }
+    }
     try { storage = open(path); }
     catch (error) {
       if (!isCorrupt(error)) throw error;
