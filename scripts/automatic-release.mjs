@@ -72,7 +72,7 @@ export async function releaseAll(cwd = process.cwd(), { base = baseline } = {}) 
       execFileSync(process.execPath, [process.env.npm_execpath, "run", "check"], { cwd: directory, stdio: "inherit" });
       execFileSync(process.execPath, [process.env.npm_execpath, "test"], { cwd: directory, stdio: "inherit" });
       execFileSync(process.execPath, [process.env.npm_execpath, "run", "release:prepare"], { cwd: directory, stdio: "inherit" });
-      execFileSync(process.execPath, [process.env.npm_execpath, "run", "release:check"], { cwd: directory, stdio: "inherit" });
+      execFileSync(process.execPath, [resolve(cwd, "scripts/check-packed.mjs")], { cwd: directory, stdio: "inherit" });
       const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
       execFileSync(process.execPath, [process.env.npm_execpath, "run", "release:publish"], {
         cwd: directory, stdio: "inherit", env: { ...process.env, RELEASE_TAG: `v${assigned.version}`, RELEASE_PRERELEASE: "false", PACKAGE_ARCHIVE: join(".tmp", "releases", `${pkg.name}-${assigned.version}.tgz`) },

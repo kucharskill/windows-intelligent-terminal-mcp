@@ -19,7 +19,8 @@ try {
   const { tools } = await client.listTools();
   assert.equal(tools.length, 21);
   assert(tools.some(tool => tool.name === 'list_history'));
-  const result = await client.callTool({ name: 'list_windows', arguments: {} });
+  const result = await client.callTool({ name: 'doctor', arguments: {} });
   assert(!result.isError, result.content[0]?.text);
-  console.log('Packed CLI version, MCP discovery and window listing passed.');
+  assert.equal(JSON.parse(result.content[0].text).mode, 'user');
+  console.log('Packed CLI version, MCP discovery and diagnostics passed.');
 } finally { await client.close(); }
