@@ -60,6 +60,8 @@ export async function releaseAll(cwd = process.cwd(), { base = baseline } = {}) 
         const tags = git(cwd, "tag", "--list", "v*").split("\n").map((tag) => tag.slice(1));
         const version = nextVersion([...tags, pkg.version], instructions[0]?.[1] ?? "patch");
         execFileSync(process.execPath, [process.env.npm_execpath, "version", version, "--no-git-tag-version", "--ignore-scripts"], { cwd: directory, stdio: "inherit" });
+        // Release refs use approved current workflows, including when releasing an older source.
+        git(directory, "checkout", git(cwd, "rev-parse", "origin/main"), "--", ".github/workflows");
         git(directory, "add", "package.json", "package-lock.json");
         git(directory, "-c", "core.hooksPath=/dev/null", "commit", "-m", `Release v${version} from ${source}`);
         const commit = git(directory, "rev-parse", "HEAD");
