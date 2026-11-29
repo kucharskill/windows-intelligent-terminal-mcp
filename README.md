@@ -110,14 +110,7 @@ Minimized windows must be restored explicitly with `set_window_state`. Screensho
 - Input is limited to 12,000 characters per call. CLI calls time out after 15 seconds. After an input timeout, inspect the pane before retrying because the input may already have arrived.
 - Match key presses to the active program. Full-screen applications can require the `application` keymap.
 
-For a console handoff failure with Intelligent Terminal 0.3.3083.0, the optional repair script registers the proxy DLL supplied with the installed package for the current user:
-
-```powershell
-powershell.exe -NoProfile -File .\scripts\repair-default-terminal.ps1 -Mode Install
-powershell.exe -NoProfile -File .\scripts\repair-default-terminal.ps1 -Mode Status
-```
-
-Restart Intelligent Terminal afterward. Installation adds a sign-in refresh entry. Use `-Mode Refresh` after a package update during the same login session, or `-Mode Remove` to remove the registration and startup entry.
+If Windows opens a plain console when Intelligent Terminal is selected as its default terminal, see the standalone [Intelligent Terminal default console fix](fixes/intelligent-terminal-default-console/README.md). It has its own PowerShell installer and removal instructions and works independently of this MCP server.
 
 ## License
 
