@@ -84,9 +84,7 @@ The elevated connection closes with its client. A new connection may require UAC
 
 ## Interaction history
 
-History is stored in `%LOCALAPPDATA%\windows-intelligent-terminal-mcp\history\interactions.sqlite`. It records commands sent through MCP and the output returned by terminal reads. History queries are excluded from logging. Screenshots are excluded from the database.
-
-On first startup after upgrading, an existing `runtime/interactions.sqlite` in the checkout is copied through SQLite to the new location. The original is retained. Restart older MCP connections so subsequent calls use the new database. An existing destination database is preserved.
+History is created automatically and stored locally in `%LOCALAPPDATA%\windows-intelligent-terminal-mcp\history\interactions.sqlite`. It records commands sent through MCP and the output returned by terminal reads. History queries are excluded from logging. Screenshots are excluded from the database.
 
 Call `set_project_context` with an absolute Windows `project_cwd` to label subsequent calls. This metadata identifies the project without changing the terminal's working directory. The returned `context_id` identifies this MCP connection.
 
