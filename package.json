@@ -2,6 +2,7 @@
   "name": "intelligent-terminal-mcp",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "description": "Local MCP server for Microsoft Intelligent Terminal",
   "type": "module",
   "engines": {
