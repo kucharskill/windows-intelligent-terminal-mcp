@@ -175,6 +175,7 @@ const getOwner = user.func('void * __stdcall GetWindow(void *hwnd, uint32_t comm
 const showWindow = user.func('bool __stdcall ShowWindowAsync(void *hwnd, int command)');
 const foregroundWindow = user.func('void * __stdcall GetForegroundWindow()');
 const setForeground = user.func('bool __stdcall SetForegroundWindow(void *hwnd)');
+const postMessage = user.func('bool __stdcall PostMessageW(void *hwnd, uint32_t message, uintptr_t wparam, intptr_t lparam)');
 
 function describeWindow(handle, pid) {
   const size = Math.min(windowTextLength(handle) + 1, 32768), buffer = Buffer.alloc(size * 2);
@@ -199,6 +200,25 @@ export function listNativeWindows(system) {
     } catch (error) { failure = error; return false; }
   }, 0)) throw failure || new Error(`EnumWindows: błąd Windows ${lastError()}.`);
   return windows;
+}
+
+export async function closeNativeWindow(system, { native_id }, signal) {
+  signal?.throwIfAborted();
+  const target = listNativeWindows(system).find(window => window.native_id === native_id);
+  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Odczytaj ponownie list_native_windows.');
+  const handle = BigInt(native_id);
+  if (!postMessage(handle, 0x10, 0, 0)) throw new Error(`Nie można wysłać żądania zamknięcia okna: ${lastError()}.`);
+  const end = Date.now() + 2000;
+  while (Date.now() < end) {
+    const pid = [0];
+    if (!isWindow(handle) || !windowPid(handle, pid) || pid[0] !== target.pid) {
+      return { native_id, requested: true, closed: true };
+    }
+    if (signal?.aborted) throw new Error('Oczekiwanie anulowane. Żądanie zamknięcia zostało wysłane. Nie ponawiaj automatycznie.');
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  return { native_id, requested: true, closed: false, pending: true,
+    note: 'The window is still present. Terminal may be waiting for confirmation or completing shutdown. Inspect it before retrying.' };
 }
 
 export async function changeWindowState(system, { native_id, state, foreground = false }, signal) {

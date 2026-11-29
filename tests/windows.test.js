@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectSystem, processInfo, listNativeWindows, changeWindowState, createITExecutableResolver, findInstallation } from '../src/windows.js';
+import { inspectSystem, processInfo, listNativeWindows, changeWindowState, closeNativeWindow, createITExecutableResolver, findInstallation } from '../src/windows.js';
 
 test('native fallback reads the product metadata of an installed Intelligent Terminal', t => {
   const installation = findInstallation();
@@ -63,10 +63,12 @@ test('inaccessible process is unknown and native controls reject foreign/missing
   const empty = { elevated: false, processes: [] };
   assert.deepEqual(listNativeWindows(empty), []);
   await assert.rejects(changeWindowState(empty, { native_id: '123', state: 'restore' }), /nie istnieje lub nie należy/);
+  await assert.rejects(closeNativeWindow(empty, { native_id: '123' }), /nie istnieje lub nie należy/);
   await assert.rejects(changeWindowState(empty, { native_id: '123', state: 'guess' }), /restore, maximize albo minimize/);
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(changeWindowState(empty, { native_id: '123', state: 'restore' }, controller.signal), { name: 'AbortError' });
+  await assert.rejects(closeNativeWindow(empty, { native_id: '123' }, controller.signal), { name: 'AbortError' });
 });
 
 test('native window list is restricted to verified terminal processes at the current level', () => {

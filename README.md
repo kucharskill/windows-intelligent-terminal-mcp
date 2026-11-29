@@ -42,11 +42,13 @@ To run from a source checkout, use `npm ci` followed by `node src/index.js`. The
 | `list_profiles`, `active_pane`, `pane_status` | Inspect profiles and pane state |
 | `send_text`, `send_keys`, `read_pane` | Interact with a shell or terminal application |
 | `create_tab`, `split_pane`, `focus_pane`, `close_pane` | Manage tabs and panes |
-| `list_native_windows`, `set_window_state` | Inspect, restore, maximize or minimize terminal windows |
+| `list_native_windows`, `set_window_state`, `close_window` | Inspect, restore, maximize, minimize or close terminal windows |
 | `list_capture_tabs`, `capture_tab` | Select a tab for a PNG screenshot |
 | `set_project_context`, `list_history` | Identify the project and retrieve interaction history |
 
 Use `start_window` with empty arguments to open a new window using the default profile. It returns `window_id` when one new API window is confirmed. Then call `list_panes` with that window ID and use its session GUID for input and output. If launch is reported as pending, check `list_windows` before submitting another launch.
+
+To close a window, get its `native_id` from `list_native_windows` and pass it to `close_window`. This identifier is separate from the API `window_id`. Closure follows Terminal's normal confirmation and Keep running settings. The response confirms `closed: true` when the native window disappears, or reports `pending: true` if it is still present.
 
 Executable discovery checks the installed Release package, verified running process paths, and PATH entries such as `wtai.exe`. The result is cached for up to five seconds and rechecked if the executable disappears or PATH changes. The `doctor` response includes the executable path and discovery source. PATH and process candidates must have the Intelligent Terminal product name and a sibling `wtcli.exe`. API compatibility still depends on the supported Release protocol.
 

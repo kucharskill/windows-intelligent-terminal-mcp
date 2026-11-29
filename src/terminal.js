@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeKeys } from './keys.js';
-import { inspectSystem, listNativeWindows, changeWindowState, launchTerminalWindow } from './windows.js';
+import { inspectSystem, listNativeWindows, changeWindowState, closeNativeWindow, launchTerminalWindow } from './windows.js';
 import { listCaptureTabs, captureTab } from './capture.js';
 export { inspectSystem } from './windows.js';
 
@@ -159,6 +159,8 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   const api = {
     mode, close: () => shutdown.abort(), doctor, startWindow, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
     listNativeWindows: async (_, options) => ({ mode, windows: listNativeWindows(options.system) }),
+    closeWindow: async (values, options) => ({ mode, ...await closeNativeWindow(options.system, values,
+      options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal) }),
     listCaptureTabs: async (values, options) => ({ mode, ...listCaptureTabs(options.system, values) }),
     captureTab: async (values, options) => ({ mode, ...await captureTab(options.system, values,
       options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal) }),
@@ -196,7 +198,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),
     focusPane: async ({ session_id }, options) => mutate(['focus-pane', '-t', session_id], options),
   };
-  const mutating = new Set(['startWindow', 'sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane', 'setWindowState', 'captureTab']);
+  const mutating = new Set(['startWindow', 'closeWindow', 'sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane', 'setWindowState', 'captureTab']);
   let mutations = Promise.resolve();
   // One fresh OS snapshot per tool call, shared by its CLI sub-operations.
   for (const [name, method] of Object.entries(api)) {

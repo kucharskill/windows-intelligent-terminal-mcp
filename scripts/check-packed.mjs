@@ -17,7 +17,7 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [e
 await client.connect(transport);
 try {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 22);
+  assert.equal(tools.length, 23);
   assert(tools.some(tool => tool.name === 'list_history'));
   const result = await client.callTool({ name: 'doctor', arguments: {} });
   assert(!result.isError, result.content[0]?.text);

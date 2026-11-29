@@ -110,3 +110,17 @@ test('native window tools require a separate HWND identifier and a known state',
   assert(!valid.isError);
   assert.equal(calls[0].values.foreground, false);
 });
+
+test('close_window requires an explicit HWND and advertises destructive non-retryable behavior', async t => {
+  const { client, calls } = await fixture(t);
+  const { tools } = await client.listTools();
+  const tool = tools.find(tool => tool.name === 'close_window');
+  assert.equal(tool.annotations.destructiveHint, true);
+  assert.equal(tool.annotations.idempotentHint, false);
+  for (const args of [{}, { window_id: 1 }, { native_id: '0' }]) {
+    assert.equal((await client.callTool({ name: 'close_window', arguments: args })).isError, true);
+  }
+  assert.equal(calls.length, 0);
+  assert(!(await client.callTool({ name: 'close_window', arguments: { native_id: '123' } })).isError);
+  assert.equal(calls[0].key, 'closeWindow');
+});
