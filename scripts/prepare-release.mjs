@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
@@ -14,6 +14,11 @@ const expected = [
   'src/index.js', 'src/server.js', 'src/terminal.js', 'src/history.js',
   'src/elevation.js', 'src/windows.js', 'src/capture.js', 'src/keys.js',
 ].sort();
+try {
+  await access('src/admin-client.js');
+  expected.push('src/admin-client.js');
+  expected.sort();
+} catch (error) { if (error.code !== 'ENOENT') throw error; }
 if (JSON.stringify(archive.files.map(file => file.path).sort()) !== JSON.stringify(expected)) {
   throw new Error('Unexpected files in the npm archive.');
 }
