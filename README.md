@@ -47,7 +47,7 @@ To run from a source checkout, use `npm ci` followed by `node src/index.js`. The
 | --- | --- |
 | `doctor` | Check installation, API connectivity and privileges |
 | `start_window` | Open a new terminal window, including when no window is running |
-| `list_windows`, `list_tabs`, `list_panes`, `list_terminals` | Inspect the window, tab and pane tree |
+| `list_terminals` | Inspect the window, tab and pane tree |
 | `list_profiles`, `active_pane`, `pane_status` | Inspect profiles and pane state |
 | `send_text`, `send_keys`, `read_pane` | Interact with a shell or terminal application |
 | `create_tab`, `split_pane`, `focus_pane`, `close_pane` | Manage tabs and panes |
@@ -55,13 +55,21 @@ To run from a source checkout, use `npm ci` followed by `node src/index.js`. The
 | `capture_tab` | Select a tab for a PNG screenshot |
 | `set_project_context`, `list_history` | Identify the project and retrieve interaction history |
 
-Use `start_window` with empty arguments to open a new window using the default profile. It returns `window_id` when one new API window is confirmed. Then call `list_panes` with that window ID and use its session GUID for input and output. If launch is reported as pending, check `list_windows` before submitting another launch.
+Call `list_terminals` with `{}` to see the window, tab and pane tree. Use the IDs from that tree for subsequent calls.
 
-Use the same `window_id` from `list_windows` or `list_terminals` to change the window state, take a screenshot or close the window. To inspect just one window, pass its `window_id` to `list_terminals`. Several windows can share a process. The window `pid` is for diagnostics and can be null.
+| Arguments to `list_terminals` | Result |
+| --- | --- |
+| `{"depth":"windows"}` | Windows only |
+| `{"depth":"tabs","window_id":2}` | Tabs in window 2 |
+| `{"window_id":2,"tab_id":0}` | Panes in the first tab of window 2 |
+
+Tab positions start at zero and can change. A tab filter requires a window ID. Use `session_id` for pane input and output. Window `pid` is diagnostic and may be shared or missing. Pane size is shown as columns x rows, for example `120x40`. Shell information appears when reported. The list omits empty fields, false flags and built-in assistant panes.
+
+Call `start_window` with `{}` to open the default profile. Use the returned `window_id` with `list_terminals` to find the new session. If the launch is pending, check the window list before trying again.
 
 Use `close_window` to close all tabs and panes in a window. Terminal respects your confirmation and Keep running settings. Only `closed: true` confirms closure. If you see `pending: true`, check the window for a prompt.
 
-Use `close_pane` for one session. After the last pane closes, the server can also close a window it verifies is empty. Only `window_closed: true` confirms that the window disappeared.
+Use `close_pane` for one session. Closing the last terminal pane can also close the window and any remaining built-in assistant panes. Only `window_closed: true` confirms that the window disappeared.
 
 Executable discovery checks the installed Release package, verified running process paths, and PATH entries such as `wtai.exe`. The result is cached for up to five seconds and rechecked if the executable disappears or PATH changes. The `doctor` response includes the executable path and discovery source. PATH and process candidates must have the Intelligent Terminal product name and a sibling `wtcli.exe`. API compatibility still depends on the supported Release protocol.
 
@@ -95,7 +103,7 @@ Keys execute in array order. Names follow W3C KeyboardEvent.key, with API-specif
 
 User and administrator connections have separate terminal lists and identifiers. Add `--admin` to the MCP launch arguments to control elevated terminals. Initialization, tool discovery and ping do not prompt for UAC. The first tool call requests elevation; subsequent calls reuse that administrator process until the connection closes. Allow at least 130 seconds for tool calls that may include the interactive UAC prompt. CLI operations `--admin --list` and `--admin --doctor` request elevation immediately.
 
-The elevated connection closes with its client. A new connection may require UAC again. `doctor` and `list_windows` report when a separate administrator connection is needed.
+The elevated connection closes with its client. A new connection may require UAC again. `doctor` and `list_terminals` report when a separate administrator connection is needed.
 
 ## Interaction history
 
@@ -116,7 +124,7 @@ Terminal text can contain credentials or other sensitive information. The databa
 
 ## Window screenshots
 
-Use `list_tabs` to get the current tab positions. For example, if window 2 has a second tab, call `capture_tab` with `{"window_id":2,"tab_id":1}`. Refresh the list after moving or closing tabs.
+Call `list_terminals` with `{"depth":"tabs"}` to get current tab positions. For example, if window 2 has a second tab, call `capture_tab` with `{"window_id":2,"tab_id":1}`. Refresh the list after moving or closing tabs.
 
 `capture_tab` returns a PNG image directly. Omitting `tab_id` captures the current tab, including when other windows cover it. Selecting another tab temporarily switches tabs and restores the previous selection afterward. Switching may bring the terminal to the foreground. The result reports `foreground_changed` and `previous_tab_restored`.
 

@@ -75,7 +75,7 @@ function resolveTab(tabs, controls, tab_id) {
   const target = tab_id ?? active[0]?.tab_id;
   if (active.length !== 1 || tabs.length !== controls.length || !controls[target] ||
       tabs.some((tab, i) => tab.tab_id !== i || tab.title !== controls[i].title || tab.is_active !== controls[i].selected())) {
-    throw new Error('Cannot verify the tab layout. Refresh list_tabs and check the selected tab.');
+    throw new Error('Cannot verify the tab layout. Refresh list_terminals and check the selected tab.');
   }
   return { target: controls[target], index: target, previous: controls[active[0].tab_id] };
 }
@@ -122,7 +122,7 @@ export async function captureTab(system, window, signal, { open = openTabs, fram
     const current = await readTabs();
     if (current.length !== tabs.length || !current[index]?.is_active ||
         current.some((tab, i) => tab.tab_id !== i || tab.title !== tabs[i].title) || !target.selected()) {
-      throw new Error('Tab layout changed during capture. Refresh list_tabs.');
+      throw new Error('Tab layout changed during capture. Refresh list_terminals.');
     }
     result = { tab_id: index, title: target.title, ...image };
   } catch (error) { failure = error; }

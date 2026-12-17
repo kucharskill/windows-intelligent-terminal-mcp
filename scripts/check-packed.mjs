@@ -19,7 +19,10 @@ await client.connect(transport);
 try {
   const { tools } = await client.listTools();
   const unified = existsSync('src/console-owner.js');
-  assert.equal(tools.length, unified ? 21 : 23);
+  const listing = tools.find(tool => tool.name === 'list_terminals');
+  const compact = listing.inputSchema.properties.depth !== undefined;
+  assert.equal(tools.length, compact ? 18 : unified ? 21 : 23);
+  if (compact) assert.equal(listing.inputSchema.properties.depth.default, 'panes');
   if (unified) {
     assert.deepEqual(tools.find(tool => tool.name === 'close_window').inputSchema.required, ['window_id']);
     assert(existsSync(join(destination, 'node_modules', pkg.name, 'src', 'console-owner.js')));

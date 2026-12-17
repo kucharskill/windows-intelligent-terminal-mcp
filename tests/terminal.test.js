@@ -34,7 +34,7 @@ test('empty user list does not launch CLI even when only admin Terminal is runni
   let launches = 0;
   const system = { ...installed, processes: [{ pid: 2, identified: true, elevated: true }] };
   const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { launches++; } });
-  const result = await terminal.listWindows();
+  const result = await terminal.listTerminals({ depth: 'windows' });
   assert.deepEqual(result.windows, []);
   assert.equal(result.needs_uac, true);
   assert.equal(launches, 0);
@@ -46,7 +46,7 @@ test('unknown privilege is reported rather than treated as a dead process', asyn
   let launches = 0;
   const system = { ...installed, processes: [{ pid: 2, identified: false, elevated: null }] };
   const terminal = createTerminal(system, { inspect: async () => system, execute: async () => { launches++; } });
-  await assert.rejects(terminal.listWindows(), /Nie można ustalić dostępności/);
+  await assert.rejects(terminal.listTerminals({ depth: 'windows' }), /Nie można ustalić dostępności/);
   assert.equal(launches, 0);
 });
 
@@ -223,7 +223,7 @@ test('window IDs are resolved per call and never exposed as native handles', asy
   const result = await terminal.listTerminals({ window_id: 2 });
   assert.equal(result.windows.length, 1);
   assert.equal(result.windows[0].pid, 1);
-  assert.equal(result.windows[0].tabs[0].panes[0].pid, 12);
+  assert.deepEqual(result.windows[0].tabs[0].panes, [{ session_id: 'P' }]);
   assert(!JSON.stringify(result).includes('native_id'));
   handles[12] = '72';
   assert.deepEqual(await terminal.closeWindow({ window_id: 2 }), { mode: 'user', window_id: 2, closed: true });
@@ -254,5 +254,71 @@ test('an empty host is closed only after the last pane is gone from both views',
     assert.equal(result.window_closed, expected);
     assert.deepEqual(closed, expected ? ['71'] : []);
     assert.equal(calls.filter(c => c === 'kill-pane').length, 1);
+  }
+});
+
+test('compact lists keep positions, optional shell information and diagnostic window PID', async () => {
+  const calls = [];
+  const terminal = createTerminal(active, {
+    inspect: async () => active,
+    execute: async (_, args) => {
+      calls.push(args[1]);
+      const pane = { window_id: 7, tab_id: 0, session_id: 'p', title: 'work', profile: 'Default', cwd: 'C:\\work',
+        pid: 8, size: { columns: 120, rows: 40 }, shell: 'pwsh', shell_version: '7.5', is_agent_pane: false,
+        native_agent_provider_id: '', is_active: true };
+      const data = {
+        'list-windows': { windows: [{ window_id: 7, title: 'Dev', tab_count: 2, is_focused: false }] },
+        'list-tabs': { tabs: [0, 1].map(tab_id => ({ tab_id, window_id: 7, pane_count: 3, is_active: false })) },
+        'list-panes': { panes: [pane, { ...pane, is_agent_pane: true, session_id: 'hidden' },
+          { session_id: 'q', shell: '', shell_version: '', title: '', is_active: false }] },
+        'active-pane': pane,
+      };
+      return { stdout: JSON.stringify(data[args[1]]) };
+    },
+    owners: async () => ({ 8: '44' }),
+    nativeWindows: () => [{ native_id: '44', pid: 22, minimized: false }],
+  });
+  const window = { window_id: 7, title: 'Dev', pid: 22 };
+  assert.deepEqual((await terminal.listTerminals({ depth: 'windows' })).windows, [window]);
+  assert(!calls.includes('list-tabs'));
+  assert.deepEqual((await terminal.listTerminals({ depth: 'tabs', window_id: 7, tab_id: 1 })).windows,
+    [{ ...window, tabs: [{ tab_id: 1 }] }]);
+  const summary = { session_id: 'p', title: 'work', cwd: 'C:\\work', size: '120x40', shell: 'pwsh', shell_version: '7.5', is_active: true };
+  assert.deepEqual(await terminal.listTerminals({ window_id: 7, tab_id: 0 }),
+    { mode: 'user', windows: [{ ...window, tabs: [{ tab_id: 0, panes: [summary, { session_id: 'q' }] }] }] });
+  assert.deepEqual(await terminal.activePane(), { mode: 'user', window_id: 7, tab_id: 0, ...summary });
+});
+
+test('the last ordinary pane can be outside tab zero and leave a built-in agent behind', async () => {
+  for (const kind of ['agent', 'terminal', 'provider', 'unknown', 'missing']) {
+    const closed = [];
+    let killed = false;
+    const agent = { session_id: 'A', window_id: 1, tab_id: 0, is_agent_pane: true };
+    const source = { session_id: 'P', pid: 12, window_id: 1, tab_id: 1 };
+    const terminal = createTerminal(active, {
+      inspect: async () => active, present: () => true, emptyStrip: () => false,
+      nativeWindows: () => [{ native_id: '71', pid: 1 }],
+      owners: async () => ({ 12: '71' }),
+      closeHost: async (_, target) => { closed.push(target.native_id); return { closed: true }; },
+      execute: async (_, args) => {
+        const tabs = (killed ? [0] : [0, 1]).map(tab_id => ({ window_id: 1, tab_id, pane_count: 1 }));
+        const after = { agent: [agent], terminal: [{ ...agent, is_agent_pane: false }],
+          provider: [{ ...agent, is_agent_pane: false, native_agent_provider_id: 'codex' }],
+          unknown: [{ session_id: 'Q' }], missing: [] };
+        const values = {
+          'list-windows': { windows: [{ window_id: 1, tab_count: tabs.length }] },
+          'list-tabs': { tabs },
+          'list-panes': { panes: killed ? after[kind] : args.at(-1) === '0' ? [agent] : [source] },
+          'active-pane': agent,
+          'kill-pane': { ok: true, session_id: 'P' },
+        };
+        if (args[1] === 'kill-pane') killed = true;
+        return { stdout: JSON.stringify(values[args[1]]) };
+      },
+    });
+    await assert.rejects(terminal.activePane(), /No active terminal/);
+    const result = await terminal.closePane({ session_id: 'P' });
+    assert.equal(result.window_closed, kind === 'agent');
+    assert.deepEqual(closed, kind === 'agent' ? ['71'] : []);
   }
 });

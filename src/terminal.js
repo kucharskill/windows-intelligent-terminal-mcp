@@ -12,6 +12,15 @@ const run = promisify(execFile);
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
 const fullBufferLineLimit = 2147483647; // Maximum signed 32-bit line limit accepted by wtcli.
 
+const isTerminalPane = pane => pane.is_agent_pane !== true;
+const compact = fields => Object.fromEntries(Object.entries(fields)
+  .filter(([, value]) => value != null && value !== '' && value !== false));
+
+function paneSummary({ session_id, title, cwd, is_active, size, shell, shell_version }) {
+  return compact({ session_id, title, cwd, is_active, shell, shell_version,
+    size: size?.columns > 0 && size.rows > 0 ? `${size.columns}x${size.rows}` : undefined });
+}
+
 export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run, launch = launchTerminalWindow,
   owners = consoleOwners, nativeWindows = listNativeWindows, closeHost = closeNativeWindow,
   present = isWindowPresent, emptyStrip = hasEmptyTabStrip } = {}) {
@@ -56,19 +65,15 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     const system = options?.system ?? await inspect(options?.signal);
     const state = availability(system);
     const needs_uac = mode === 'user' && system.processes.some(p => p.identified && p.elevated === true);
-    const connection = { mode, needs_uac, ...(needs_uac ? { admin_launcher: { command: process.execPath,
+    const connection = { mode, ...(needs_uac ? { needs_uac, admin_launcher: { command: process.execPath,
       args: [fileURLToPath(new URL('./index.js', import.meta.url)), '--admin'] } } : {}) };
     if (!state.active && !state.unknown) return { ...connection, windows: [] };
     const result = await cli(['list-windows'], options);
     if (!Array.isArray(result.windows)) throw new Error('Niepoprawna lista okien z wtcli.');
     return { ...connection, ...result };
   }
-  async function listTabs({ window_id } = {}, options) {
-    if (window_id !== undefined) return { mode, ...await cli(['list-tabs', '-w', String(window_id)], options) };
-    const { windows } = await listWindows(options);
-    const tabs = [];
-    for (const window of windows) tabs.push(...(await cli(['list-tabs', '-w', String(window.window_id)], options)).tabs);
-    return { mode, tabs };
+  async function listTabs({ window_id }, options) {
+    return cli(['list-tabs', '-w', String(window_id)], options);
   }
   async function listPanes({ window_id, tab_id } = {}, options) {
     if (tab_id !== undefined && window_id === undefined) throw new Error('tab_id wymaga window_id.');
@@ -124,7 +129,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       await delay(200);
     }
     return { mode, started: true, pid: launched.pid, pending: true, windows: [],
-      note: 'The launch was submitted, but no new API window was confirmed. Check list_windows or doctor before retrying.',
+      note: 'The launch was submitted, but no new API window was confirmed. Check list_terminals or doctor before retrying.',
       ...(lastError ? { error: lastError } : {}) };
   }
   async function readPane({ session_id, max_lines = 200, last_prompt = false }, options) {
@@ -199,25 +204,64 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     catch { options.signal.throwIfAborted(); }
     for (const window of result.windows) {
       const match = matches?.get(window.window_id)?.window;
-      window.pid = match?.pid ?? null;
-      if (match) {
-        window.minimized = match.minimized;
-        window.maximized = match.maximized;
-        window.foreground = match.foreground;
-      }
+      if (match) Object.assign(window, compact({
+        pid: match.pid, minimized: match.minimized, maximized: match.maximized, foreground: match.foreground,
+      }));
     }
     return result;
   }
 
+  async function listTerminals({ depth = 'panes', window_id, tab_id }, options) {
+    const { windows, ...connection } = await listWindows(options);
+    const result = { ...connection, windows: [] };
+    const sources = [];
+    for (const window of windows) {
+      if (window_id !== undefined && window.window_id !== window_id) continue;
+      const item = compact({ window_id: window.window_id, title: window.title, is_focused: window.is_focused });
+      if (depth !== 'windows') {
+        item.tabs = [];
+        const { tabs } = await listTabs(window, options);
+        for (const tab of tabs) {
+          if (tab_id !== undefined && tab.tab_id !== tab_id) continue;
+          const entry = compact({ tab_id: tab.tab_id, title: tab.title, is_active: tab.is_active });
+          if (depth === 'panes') {
+            const { panes } = await listPanes({ window_id: window.window_id, tab_id: tab.tab_id }, options);
+            sources.push(...panes);
+            entry.panes = panes.filter(isTerminalPane).map(paneSummary);
+          }
+          item.tabs.push(entry);
+        }
+        if (tab_id !== undefined && !item.tabs.length) continue;
+      }
+      result.windows.push(item);
+    }
+    return addWindowDetails(result, depth === 'panes' ? sources : null, options);
+  }
+
   async function lastPaneWindow(session_id, options) {
     const key = id => id.replace(/[{}]/g, '').toLowerCase();
-    const panes = await firstTabPanes(options);
-    const pane = panes.find(p => key(p.session_id) === key(session_id));
-    if (!pane || pane.tab_id !== 0 || panes.filter(p => p.window_id === pane.window_id).length !== 1) return;
-    const { window_id } = pane;
-    const { tabs } = await listTabs({ window_id }, options);
-    if (tabs.length !== 1 || tabs[0].pane_count !== 1) return;
-    return { ...await resolveWindow(window_id, options, [pane]), window_id };
+    const isTarget = p => key(p.session_id) === key(session_id);
+    // Eliminate windows with another terminal in tab zero in one call.
+    const first = (await firstTabPanes(options)).filter(isTerminalPane);
+    const direct = first.find(isTarget);
+    const candidates = direct ? [direct] : (await listWindows(options)).windows;
+    for (const { window_id } of candidates) {
+      if (first.some(p => p.window_id === window_id && !isTarget(p))) continue;
+      const { panes } = await listPanes({ window_id }, options);
+      const terminals = panes.filter(isTerminalPane);
+      if (terminals.length !== 1 || !isTarget(terminals[0])) continue;
+      return { ...await resolveWindow(window_id, options, terminals), window_id };
+    }
+  }
+
+  async function onlyAgentsRemain(window, options) {
+    const { tabs } = await listTabs(window, options);
+    if (!tabs.length || tabs.length !== window.tab_count) return false;
+    for (const tab of tabs) {
+      const { panes } = await listPanes({ window_id: window.window_id, tab_id: tab.tab_id }, options);
+      if (!panes.length || panes.length < tab.pane_count || panes.some(isTerminalPane)) return false;
+    }
+    return true;
   }
 
   async function closePane({ session_id }, options) {
@@ -237,17 +281,19 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
         if (!present(native_id, pid)) return { ...response, window_closed: true };
       }
       const { windows } = await listWindows(options);
-      if (windows.some(w => w.window_id === window_id && w.tab_count !== 0)) return pending;
+      const window = windows.find(w => w.window_id === window_id);
+      const canClose = !window || window.tab_count === 0
+        ? emptyStrip(native_id)
+        : await onlyAgentsRemain(window, options);
       if (!present(native_id, pid)) return { ...response, window_closed: true };
-      if (!emptyStrip(native_id)) return pending;
+      if (!canClose) return pending;
       const closed = await closeHost(options.system, last, options.signal);
       return closed.closed ? { ...response, window_closed: true } : pending;
     } catch { return pending; }
   }
 
   const api = {
-    mode, close: () => shutdown.abort(), doctor, startWindow, listTabs, listPanes,
-    listWindows: async (_, options) => addWindowDetails(await listWindows(options), null, options),
+    mode, close: () => shutdown.abort(), doctor, startWindow, listTerminals,
     closeWindow: async ({ window_id }, options) => {
       const target = await resolveWindow(window_id, options);
       return { mode, window_id, ...await closeHost(options.system, target, options.signal) };
@@ -262,20 +308,12 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       const target = await resolveWindow(window_id, options);
       return { mode, window_id, ...await changeWindowState(options.system, { ...target, state, foreground }, options.signal) };
     },
-    listTerminals: async ({ window_id }, options) => {
-      const { windows, ...connection } = await listWindows(options);
-      const result = [];
-      for (const window of windows) {
-        if (window_id !== undefined && window.window_id !== window_id) continue;
-        const { tabs } = await listTabs({ window_id: window.window_id }, options);
-        const nested = [];
-        for (const tab of tabs) nested.push({ ...tab, panes: (await listPanes({ window_id: window.window_id, tab_id: tab.tab_id }, options)).panes });
-        result.push({ ...window, tabs: nested });
-      }
-      return addWindowDetails({ ...connection, windows: result }, result.flatMap(w => w.tabs.flatMap(t => t.panes)), options);
-    },
     listProfiles: async (_, options) => ({ mode, ...await cli(['list-profiles'], options) }),
-    activePane: async (_, options) => ({ mode, ...await cli(['active-pane'], options) }),
+    activePane: async (_, options) => {
+      const pane = await cli(['active-pane'], options);
+      if (!isTerminalPane(pane) || !pane.session_id) throw new Error('No active terminal pane. Check list_terminals.');
+      return { mode, window_id: pane.window_id, tab_id: pane.tab_id, ...paneSummary(pane) };
+    },
     readPane,
     paneStatus: async ({ session_id }, options) => cli(['pane-status', '-t', session_id], options),
     sendText: async (values, options) => {

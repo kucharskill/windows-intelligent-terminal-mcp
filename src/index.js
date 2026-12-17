@@ -25,7 +25,7 @@ async function runSession(input, output, system, operation, lazyAdmin = false) {
   input.once('close', stop);
   if (operation !== 'serve') {
     try {
-      const result = operation === 'doctor' ? await terminal.doctor() : await terminal.listWindows();
+      const result = operation === 'doctor' ? await terminal.doctor() : await terminal.listTerminals({ depth: 'windows' });
       output.write(JSON.stringify(result, null, 2) + '\n');
       if (operation === 'doctor' && !result.connected) process.exitCode = 1;
     } catch (error) {

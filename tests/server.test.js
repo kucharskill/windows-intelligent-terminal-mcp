@@ -29,8 +29,8 @@ test('history queries do not record themselves', async t => {
   const listed = await client.callTool({ name: 'list_history', arguments: {} });
   assert.deepEqual(JSON.parse(listed.content[0].text).entries, []);
   assert.equal((await client.callTool({ name: 'list_history', arguments: { id: 1 } })).isError, true);
-  await client.callTool({ name: 'list_windows', arguments: {} });
-  assert.deepEqual(recorded, ['list_windows']);
+  await client.callTool({ name: 'list_terminals', arguments: {} });
+  assert.deepEqual(recorded, ['list_terminals']);
 });
 
 test('start_window can be called without an existing pane and is advertised as a mutation', async t => {
@@ -171,4 +171,23 @@ test('close_window requires an explicit window_id and advertises destructive non
   assert.equal(calls.length, 0);
   assert(!(await client.callTool({ name: 'close_window', arguments: { window_id: 1 } })).isError);
   assert.equal(calls[0].key, 'closeWindow');
+});
+
+test('one listing tool defaults to panes and validates the requested depth and filters', async t => {
+  const { client, calls } = await fixture(t);
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 18);
+  assert(!tools.some(t => ['list_windows', 'list_tabs', 'list_panes'].includes(t.name)));
+  const listing = tools.find(t => t.name === 'list_terminals').inputSchema;
+  assert.deepEqual(listing.required ?? [], []);
+  assert.equal(listing.properties.depth.default, 'panes');
+  const list = args => client.callTool({ name: 'list_terminals', arguments: args });
+  for (const args of [{ tab_id: 0 }, { window_id: 1, tab_id: 0, depth: 'windows' }, { depth: 'all' }]) {
+    assert.equal((await list(args)).isError, true);
+  }
+  assert.equal(calls.length, 0);
+  assert(!(await list({})).isError);
+  const filters = { window_id: 2, tab_id: 0, depth: 'tabs' };
+  assert(!(await list(filters)).isError);
+  assert.deepEqual(calls.map(c => c.values), [{ depth: 'panes' }, filters]);
 });

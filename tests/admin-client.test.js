@@ -24,7 +24,7 @@ test('admin discovery and ping do not connect; concurrent tools share one connec
   assert((await client.listTools()).tools.some(tool => tool.name === 'start_window'));
   await client.ping();
   assert.equal(starts, 0);
-  const results = await Promise.all(['doctor', 'list_windows'].map(name => client.callTool({ name, arguments: {} })));
+  const results = await Promise.all(['doctor', 'list_terminals'].map(name => client.callTool({ name, arguments: {} })));
   assert.equal(starts, 1);
   assert.equal(calls.length, 2);
   assert(results.every(result => result.content[0].text === 'admin result'));
