@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createServer } from '../src/server.js';
+import { KEY_NAMES } from '../src/keys.js';
 
 async function fixture(t, options) {
   const calls = [];
@@ -97,6 +98,49 @@ test('MCP advertises the key standard and validates portable MC requests', async
   const unknown = await client.callTool({ name: 'send_keys', arguments: { session_id, keys: ['Win+r'] } });
   assert.equal(unknown.isError, true);
   assert.equal(calls.length, 1);
+});
+
+test('key ranges replace the enumeration without losing supported key combinations', async t => {
+  const { client, calls } = await fixture(t);
+  const { tools } = await client.listTools();
+  const keyboard = tools.find(tool => tool.name === 'send_keys');
+  assert.deepEqual(keyboard.inputSchema.properties.keys.items, { type: 'string' });
+  assert.match(keyboard.description, /F1-F12/);
+  const session_id = '11111111-2222-4333-8444-555555555555';
+  for (let i = 0; i < KEY_NAMES.length; i += 100) {
+    const keys = KEY_NAMES.slice(i, i + 100);
+    const result = await client.callTool({ name: 'send_keys', arguments: { session_id, keys } });
+    assert(!result.isError);
+    assert.equal(calls.at(-1).values.keymap, 'xterm');
+  }
+  assert.deepEqual(calls.flatMap(call => call.values.keys), KEY_NAMES);
+});
+
+test('compact history formats validate timestamps, UUIDs and keys before forwarding', async t => {
+  const forwarded = [];
+  const { client } = await fixture(t, { forwardTool: async (name, args) => {
+    forwarded.push(args);
+    return { content: [] };
+  } });
+  const { tools } = await client.listTools();
+  const { properties } = tools.find(tool => tool.name === 'list_history').inputSchema;
+  for (const field of ['start_at', 'end_at', 'context_id']) {
+    assert.equal(properties[field].format, field === 'context_id' ? 'uuid' : 'date-time');
+    assert.equal(properties[field].pattern, undefined);
+  }
+  const history = args => client.callTool({ name: 'list_history', arguments: args });
+  for (const args of [{ start_at: '2026-02-30T00:00:00Z' }, { end_at: '2026-01-01T10:00:00' }, { context_id: 'bad' }]) {
+    assert.equal((await history(args)).isError, true);
+  }
+  const id = '11111111-2222-4333-8444-555555555555';
+  const invalid = await client.callTool({ name: 'send_keys', arguments: { session_id: id, keys: ['Tab', 'Ctrl+Shift+T'] } });
+  assert.equal(invalid.isError, true);
+  assert.equal(forwarded.length, 0);
+  assert(!(await history({})).isError);
+  assert.deepEqual(forwarded[0], { last: 10, include_output: false });
+  const filters = { start_at: '2026-01-01T00:00:00Z', end_at: '2026-01-02T03:00:00+02:00', context_id: id, last: 2, include_output: true };
+  assert(!(await history(filters)).isError);
+  assert.deepEqual(forwarded[1], filters);
 });
 
 test('one window ID is used for discovery and state changes', async t => {

@@ -32,14 +32,15 @@ for (const [prefix, parameter] of Object.entries({ 'Shift+': 2, 'Alt+': 3, 'Ctrl
 }
 
 export const KEY_NAMES = Object.keys(sequences);
+export const isSupportedKey = key => typeof key === 'string' && Object.hasOwn(sequences, key);
 export const KEYMAPS = ['xterm', 'application', 'mc'];
-export const KEY_GUIDE = 'Use W3C key names: ArrowUp/ArrowDown/ArrowLeft/ArrowRight, Home, End, PageUp, PageDown, Insert, Delete, Backspace, Enter, Tab, Escape, F1-F12. Combinations use Ctrl+, Alt+, Shift+ in that order, e.g. Ctrl+c, Ctrl+ArrowLeft, Shift+Tab, Ctrl+Shift+F3. Array items are consecutive presses, not a held chord. Plain single ASCII characters and " " are allowed; use send_text for longer text. Legacy C-a..C-z, BSpace and Space still work. Default keymap=xterm uses normal cursor mode. Use application only when the target program expects SS3 cursor keys. Other keymaps are optional application-specific compatibility modes, not general defaults. Determine the running program and read its current screen before choosing actions. Key bindings depend on that program, its configuration and TERM. Meta/Win and GUI shortcuts are unsupported.';
+export const KEY_GUIDE = 'Use W3C names for consecutive presses. ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Insert, Delete and F1-F12 accept any combination of Ctrl+, Alt+, Shift+ in that order. Enter, Tab, Escape, Backspace and single printable ASCII characters accept Alt+. Also supports Shift+Tab and Ctrl+a through Ctrl+z (either case). Use send_text for longer text or Unicode.';
 
 export function encodeKeys(keys, keymap = 'xterm') {
   if (!KEYMAPS.includes(keymap)) throw new Error('Nieobsługiwana mapa klawiszy.');
   if (!Array.isArray(keys) || keys.length < 1 || keys.length > 100) throw new Error('Podaj od 1 do 100 klawiszy.');
   return keys.map(key => {
-    if (typeof key !== 'string' || !Object.hasOwn(sequences, key)) throw new Error(`Nieobsługiwany klawisz: ${String(key)}. Użyj nazw W3C, np. ArrowDown, Shift+Tab, Ctrl+c, F3.`);
+    if (!isSupportedKey(key)) throw new Error(`Nieobsługiwany klawisz: ${String(key)}. Użyj nazw W3C, np. ArrowDown, Shift+Tab, Ctrl+c, F3.`);
     if (keymap === 'mc' && /^F(?:[1-9]|10)$/.test(key)) return ESC + String(Number(key.slice(1)) % 10);
     if (keymap !== 'xterm' && Object.hasOwn(cursor, key)) return `${ESC}O${cursor[key]}`;
     return sequences[key];
