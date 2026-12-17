@@ -81,7 +81,9 @@ export async function releaseAll(cwd = process.cwd(), { base = baseline } = {}) 
       });
       await api("/releases", { method: "POST", body: JSON.stringify({ tag_name: `v${assigned.version}`, name: `v${assigned.version}`, body: `Source commit: ${source}\n\n${git(cwd, "log", "-1", "--format=%s", source)}`, draft: false, prerelease: false }) });
       console.log(`Released ${source} as ${assigned.version}.`);
-    } finally { git(cwd, "worktree", "remove", "--force", directory); }
+    } finally {
+      git(cwd, "-c", "core.longpaths=true", "worktree", "remove", "--force", directory);
+    }
   }
 }
 
