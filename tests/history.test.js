@@ -118,3 +118,15 @@ test('history keeps old rows and filters new entries by time, context and projec
     assert.equal(user.list({ end_at: '2026-11-08T08:00:00Z' }).entries.length, 1);
   } finally { user.close(); admin.close(); }
 });
+
+test('screenshot history uses the selected terminal IDs and omits native handles', t => {
+  const history = openHistory('user', fixture(t));
+  try {
+    history.observe('list-windows', { windows: [{ window_id: 7, title: 'Work' }] });
+    history.record('capture_tab', { window_id: 7 }, new Date().toISOString(), { window_id: 7, tab_id: 0, title: 'Shell' });
+    const [entry] = history.list({ window_id: 7, tab_id: 0 }).entries;
+    assert.equal(entry.window_title, 'Work');
+    assert.equal(entry.tab_title, 'Shell');
+    assert(!('native_id' in entry));
+  } finally { history.close(); }
+});

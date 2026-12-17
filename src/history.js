@@ -59,8 +59,8 @@ function open(path) {
     db.exec(`CREATE INDEX IF NOT EXISTS interactions_time ON interactions(mode, timestamp, id);
       CREATE INDEX IF NOT EXISTS interactions_project ON interactions(mode, project_cwd, timestamp, id);`);
     const insert = db.prepare(`INSERT INTO interactions
-      (timestamp, connection_id, mode, tool, session_id, window_id, tab_id, native_id, command, enter_pressed, output, status, error, project_cwd, tab_title, window_title)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      (timestamp, connection_id, mode, tool, session_id, window_id, tab_id, command, enter_pressed, output, status, error, project_cwd, tab_title, window_title)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     return { db, insert };
   } catch (error) {
     db.close();
@@ -120,7 +120,7 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
 
   let warned = false;
   // Cache titles and pane relationships from terminal replies.
-  const windows = new Map(), tabs = new Map(), panes = new Map(), nativeWindows = new Map();
+  const windows = new Map(), tabs = new Map(), panes = new Map();
   return {
     close: () => storage.db.close(),
     contextId: connectionId,
@@ -136,10 +136,6 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
         for (const pane of Array.isArray(result?.panes) ? result.panes : [result]) {
           if (typeof pane?.session_id === 'string') panes.set(paneKey(pane.session_id), { window_id: pane.window_id, tab_id: pane.tab_id });
         }
-      }
-      if (operation === 'list_native_windows') {
-        nativeWindows.clear();
-        for (const window of result.windows ?? []) nativeWindows.set(window.native_id, window.title);
       }
     },
     list({ start_at, end_at, context_id, project_cwd, session_id, window_id, tab_id, window_title, tab_title,
@@ -170,7 +166,7 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
         parameters.unshift(limit, limit);
       }
       const entries = storage.db.prepare(`SELECT id, timestamp, connection_id AS context_id, project_cwd,
-        tool, session_id, window_id, window_title, tab_id, tab_title, native_id, ${command}, enter_pressed, status,
+        tool, session_id, window_id, window_title, tab_id, tab_title, ${command}, enter_pressed, status,
         substr(error, 1, 500) AS error, output IS NOT NULL AS has_output${output}
         FROM interactions WHERE ${clauses.join(' AND ')} ORDER BY timestamp DESC, id DESC LIMIT ?`)
         .all(...parameters, last);
@@ -185,16 +181,15 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
       const pane = panes.get(paneKey(sessionId)) ?? panes.get(paneKey(values.session_id));
       const windowId = result?.window_id ?? values.window_id ?? pane?.window_id;
       const tabId = result?.tab_id ?? values.tab_id ?? pane?.tab_id;
-      const nativeId = values.native_id;
       const tabTitle = tool === 'create_tab' ? values.title : tool === 'capture_tab' ? result?.title
         : tabs.get(tabKey({ window_id: windowId, tab_id: tabId }));
-      const windowTitle = nativeId ? nativeWindows.get(nativeId) : windows.get(windowId);
+      const windowTitle = windows.get(windowId);
       if (sessionId && windowId !== undefined && tabId !== undefined && status === 'ok') {
         panes.set(paneKey(sessionId), { window_id: windowId, tab_id: tabId });
       }
       try {
         storage.insert.run(timestamp, connectionId, mode, tool, sessionId ?? null,
-          windowId ?? null, tabId ?? null, nativeId ?? null, command ?? null,
+          windowId ?? null, tabId ?? null, command ?? null,
           tool === 'send_text' ? Number(values.enter === true) : null, typeof captured === 'string' ? captured : null,
           status, failure ?? result?.output_error ?? null, callProject ? normalizeProject(callProject) : null,
           tabTitle ?? null, windowTitle ?? null);
@@ -203,7 +198,7 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
         warned = true;
       } finally {
         // Tab indices can change after creation, movement or closing a pane.
-        if (tool === 'close_pane') {
+        if (tool === 'close_pane' || tool === 'close_window') {
           tabs.clear();
           panes.clear();
         } else if (tool === 'create_tab' && status === 'ok' && tabTitle && windowId !== undefined && tabId !== undefined) {

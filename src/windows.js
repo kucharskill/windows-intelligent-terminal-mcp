@@ -1,5 +1,6 @@
 // Access Windows system DLLs through prebuilt Koffi bindings.
 import koffi from 'koffi';
+import { execFile } from 'node:child_process';
 import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
@@ -202,31 +203,55 @@ export function listNativeWindows(system) {
   return windows;
 }
 
-export async function closeNativeWindow(system, { native_id }, signal) {
+export async function consoleOwners(panes, signal) {
+  const pids = [...new Set(panes.map(p => p.pid).filter(pid => Number.isInteger(pid) && pid > 0))];
+  if (!pids.length) return {};
   signal?.throwIfAborted();
-  const target = listNativeWindows(system).find(window => window.native_id === native_id);
-  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Odczytaj ponownie list_native_windows.');
+  const script = join(import.meta.dirname, 'console-owner.js');
+  const stdout = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [script, ...pids.map(String)], { windowsHide: true, timeout: 5000 },
+      (error, output) => {
+        signal?.removeEventListener('abort', stop);
+        if (error) reject(new Error('Cannot identify the terminal window. Refresh list_terminals.'));
+        else resolve(output);
+      });
+    const stop = () => child.kill();
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+  signal?.throwIfAborted();
+  return JSON.parse(stdout);
+}
+
+export function isWindowPresent(native_id, pid) {
+  const handle = BigInt(native_id);
+  const current = [0];
+  return Boolean(isWindow(handle) && windowPid(handle, current) && current[0] === pid);
+}
+
+export async function closeNativeWindow(system, { native_id, pid }, signal) {
+  signal?.throwIfAborted();
+  const target = listNativeWindows(system).find(window => window.native_id === native_id && window.pid === pid);
+  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Sprawdź list_terminals.');
   const handle = BigInt(native_id);
   if (!postMessage(handle, 0x10, 0, 0)) throw new Error(`Nie można wysłać żądania zamknięcia okna: ${lastError()}.`);
   const end = Date.now() + 2000;
   while (Date.now() < end) {
-    const pid = [0];
-    if (!isWindow(handle) || !windowPid(handle, pid) || pid[0] !== target.pid) {
-      return { native_id, requested: true, closed: true };
+    if (!isWindowPresent(native_id, pid)) {
+      return { requested: true, closed: true };
     }
     if (signal?.aborted) throw new Error('Oczekiwanie anulowane. Żądanie zamknięcia zostało wysłane. Nie ponawiaj automatycznie.');
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  return { native_id, requested: true, closed: false, pending: true,
+  return { requested: true, closed: false, pending: true,
     note: 'The window is still present. Terminal may be waiting for confirmation or completing shutdown. Inspect it before retrying.' };
 }
 
-export async function changeWindowState(system, { native_id, state, foreground = false }, signal) {
+export async function changeWindowState(system, { native_id, pid, state, foreground = false }, signal) {
   signal?.throwIfAborted();
   const commands = { restore: 9, maximize: 3, minimize: 6 };
   if (!Object.hasOwn(commands, state)) throw new Error('Wybierz restore, maximize albo minimize.');
-  const target = listNativeWindows(system).find(window => window.native_id === native_id);
-  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Odczytaj ponownie list_native_windows.');
+  const target = listNativeWindows(system).find(window => window.native_id === native_id && window.pid === pid);
+  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Sprawdź list_terminals.');
   const handle = BigInt(native_id);
   if (!showWindow(handle, commands[state])) throw new Error(`Nie można zmienić stanu okna: ${lastError()}.`);
   const end = Date.now() + 2000;
@@ -236,11 +261,12 @@ export async function changeWindowState(system, { native_id, state, foreground =
     if (state === 'minimize' ? isMinimized(handle) : state === 'maximize' ? isMaximized(handle) && !isMinimized(handle)
       : !isMinimized(handle) && (target.minimized || !isMaximized(handle))) {
       const foregroundAccepted = foreground && state !== 'minimize' ? setForeground(handle) : undefined;
-      return { ...describeWindow(handle, target.pid), ...(foregroundAccepted !== undefined ? { foreground_accepted: foregroundAccepted } : {}) };
+      const { native_id: _, ...details } = describeWindow(handle, target.pid);
+      return { ...details, ...(foregroundAccepted !== undefined ? { foreground_accepted: foregroundAccepted } : {}) };
     }
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  throw new Error('Windows nie potwierdził zmiany stanu okna w ciągu 2 s. Sprawdź list_native_windows przed ponowieniem.');
+  throw new Error('Windows nie potwierdził zmiany stanu okna w ciągu 2 s. Sprawdź list_terminals przed ponowieniem.');
 }
 
 const ExecuteInfo = koffi.struct('TerminalMcpExecuteInfo', { cbSize: 'uint32_t', fMask: 'uint32_t', hwnd: 'void *', lpVerb: 'str16', lpFile: 'str16',

@@ -34,7 +34,7 @@
     "start:admin": "node src/index.js --admin",
     "list": "node src/index.js --list",
     "doctor": "node src/index.js --doctor",
-    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/history.js && node --check src/elevation.js && node --check src/keys.js && node --check src/windows.js && node --check src/capture.js && node --check scripts/automatic-release.mjs && node --check scripts/prepare-release.mjs && node --check scripts/publish-release.mjs && node --check scripts/check-packed.mjs",
+    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/history.js && node --check src/elevation.js && node --check src/keys.js && node --check src/console-owner.js && node --check src/windows.js && node --check src/capture.js && node --check scripts/automatic-release.mjs && node --check scripts/prepare-release.mjs && node --check scripts/publish-release.mjs && node --check scripts/check-packed.mjs",
     "test": "node --test tests/*.test.js",
     "release:auto": "node scripts/automatic-release.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",

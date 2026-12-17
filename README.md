@@ -51,13 +51,17 @@ To run from a source checkout, use `npm ci` followed by `node src/index.js`. The
 | `list_profiles`, `active_pane`, `pane_status` | Inspect profiles and pane state |
 | `send_text`, `send_keys`, `read_pane` | Interact with a shell or terminal application |
 | `create_tab`, `split_pane`, `focus_pane`, `close_pane` | Manage tabs and panes |
-| `list_native_windows`, `set_window_state`, `close_window` | Inspect, restore, maximize, minimize or close terminal windows |
-| `list_capture_tabs`, `capture_tab` | Select a tab for a PNG screenshot |
+| `set_window_state`, `close_window` | Restore, maximize, minimize or close terminal windows |
+| `capture_tab` | Select a tab for a PNG screenshot |
 | `set_project_context`, `list_history` | Identify the project and retrieve interaction history |
 
 Use `start_window` with empty arguments to open a new window using the default profile. It returns `window_id` when one new API window is confirmed. Then call `list_panes` with that window ID and use its session GUID for input and output. If launch is reported as pending, check `list_windows` before submitting another launch.
 
-To close a window, get its `native_id` from `list_native_windows` and pass it to `close_window`. This identifier is separate from the API `window_id`. Closure follows Terminal's normal confirmation and Keep running settings. The response confirms `closed: true` when the native window disappears, or reports `pending: true` if it is still present.
+Use the same `window_id` from `list_windows` or `list_terminals` to change the window state, take a screenshot or close the window. To inspect just one window, pass its `window_id` to `list_terminals`. Several windows can share a process. The window `pid` is for diagnostics and can be null.
+
+Use `close_window` to close all tabs and panes in a window. Terminal respects your confirmation and Keep running settings. Only `closed: true` confirms closure. If you see `pending: true`, check the window for a prompt.
+
+Use `close_pane` for one session. After the last pane closes, the server can also close a window it verifies is empty. Only `window_closed: true` confirms that the window disappeared.
 
 Executable discovery checks the installed Release package, verified running process paths, and PATH entries such as `wtai.exe`. The result is cached for up to five seconds and rechecked if the executable disappears or PATH changes. The `doctor` response includes the executable path and discovery source. PATH and process candidates must have the Intelligent Terminal product name and a sibling `wtcli.exe`. API compatibility still depends on the supported Release protocol.
 
@@ -112,9 +116,9 @@ Terminal text can contain credentials or other sensitive information. The databa
 
 ## Window screenshots
 
-Get a `native_id` from `list_native_windows`, then use `list_capture_tabs` to find a `capture_tab_id`. These identifiers belong to Windows accessibility and are separate from the terminal API's window and tab IDs.
+Use `list_tabs` to get the current tab positions. For example, if window 2 has a second tab, call `capture_tab` with `{"window_id":2,"tab_id":1}`. Refresh the list after moving or closing tabs.
 
-`capture_tab` returns a PNG image directly. Omitting `capture_tab_id` captures the current tab, including when other windows cover it. Selecting another tab temporarily switches tabs and restores the previous selection afterward. Switching may bring the terminal to the foreground. The result reports `foreground_changed` and `previous_tab_restored`.
+`capture_tab` returns a PNG image directly. Omitting `tab_id` captures the current tab, including when other windows cover it. Selecting another tab temporarily switches tabs and restores the previous selection afterward. Switching may bring the terminal to the foreground. The result reports `foreground_changed` and `previous_tab_restored`.
 
 Minimized windows must be restored explicitly with `set_window_state`. Screenshots cover the window's visible panes, excluding scrollback. Windows may display a capture border. Captures have a five-second frame timeout and limits of 24 megapixels and 8 MiB.
 

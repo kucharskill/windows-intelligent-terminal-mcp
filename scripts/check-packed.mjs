@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/client';
@@ -17,7 +18,12 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [e
 await client.connect(transport);
 try {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 23);
+  const unified = existsSync('src/console-owner.js');
+  assert.equal(tools.length, unified ? 21 : 23);
+  if (unified) {
+    assert.deepEqual(tools.find(tool => tool.name === 'close_window').inputSchema.required, ['window_id']);
+    assert(existsSync(join(destination, 'node_modules', pkg.name, 'src', 'console-owner.js')));
+  }
   assert(tools.some(tool => tool.name === 'list_history'));
   const result = await client.callTool({ name: 'doctor', arguments: {} });
   assert(!result.isError, result.content[0]?.text);

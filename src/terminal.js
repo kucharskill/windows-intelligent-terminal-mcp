@@ -4,15 +4,17 @@ import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeKeys } from './keys.js';
-import { inspectSystem, listNativeWindows, changeWindowState, closeNativeWindow, launchTerminalWindow } from './windows.js';
-import { listCaptureTabs, captureTab } from './capture.js';
+import { inspectSystem, consoleOwners, listNativeWindows, isWindowPresent, changeWindowState, closeNativeWindow, launchTerminalWindow } from './windows.js';
+import { hasEmptyTabStrip, captureTab } from './capture.js';
 export { inspectSystem } from './windows.js';
 
 const run = promisify(execFile);
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
 const fullBufferLineLimit = 2147483647; // Maximum signed 32-bit line limit accepted by wtcli.
 
-export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run, launch = launchTerminalWindow } = {}) {
+export function createTerminal(initialSystem, { inspect: inspectOS = inspectSystem, execute = run, launch = launchTerminalWindow,
+  owners = consoleOwners, nativeWindows = listNativeWindows, closeHost = closeNativeWindow,
+  present = isWindowPresent, emptyStrip = hasEmptyTabStrip } = {}) {
   const mode = initialSystem.elevated ? 'admin' : 'user';
   const shutdown = new AbortController();
   const timeoutMs = 15000;
@@ -156,26 +158,121 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       return { ...sent, output_error: error.message };
     }
   }
+  // Probe all relevant consoles in one short-lived process. Never reuse a mapping across calls.
+  async function resolveWindows(panes, { system, signal }) {
+    const handles = await owners(panes, signal);
+    const windows = nativeWindows(system);
+    const matches = new Map();
+    for (const pane of panes) {
+      const handle = handles[pane.pid];
+      if (!handle) continue;
+      const match = windows.find(w => w.native_id === handle);
+      const id = pane.window_id;
+      if (!match || (matches.has(id) && matches.get(id)?.window !== match)) matches.set(id, null);
+      else matches.set(id, { window: match, pane });
+    }
+    return matches;
+  }
+
+  async function resolveWindow(window_id, options, candidates) {
+    const panes = candidates ?? (await listPanes({ window_id }, options)).panes;
+    const match = (await resolveWindows(panes, options)).get(window_id);
+    if (!match) throw new Error('Cannot identify this window from its live panes. Refresh list_terminals.');
+    // The pane could have moved to another window while we queried its console.
+    const { pane, window } = match;
+    const current = await listPanes({ window_id, tab_id: pane.tab_id }, options);
+    if (!current.panes.some(p => p.session_id === pane.session_id && p.pid === pane.pid && p.window_id === window_id)) {
+      throw new Error('The pane moved or exited. Refresh list_terminals.');
+    }
+    return window;
+  }
+
+  // With an explicit tab but no window filter, wtcli returns that tab from every window.
+  async function firstTabPanes(options) {
+    return (await cli(['list-panes', '-t', '0'], options)).panes;
+  }
+
+  async function addWindowDetails(result, panes, options) {
+    if (!result.windows.length) return result;
+    let matches;
+    try { matches = await resolveWindows(panes ?? await firstTabPanes(options), options); }
+    catch { options.signal.throwIfAborted(); }
+    for (const window of result.windows) {
+      const match = matches?.get(window.window_id)?.window;
+      window.pid = match?.pid ?? null;
+      if (match) {
+        window.minimized = match.minimized;
+        window.maximized = match.maximized;
+        window.foreground = match.foreground;
+      }
+    }
+    return result;
+  }
+
+  async function lastPaneWindow(session_id, options) {
+    const key = id => id.replace(/[{}]/g, '').toLowerCase();
+    const panes = await firstTabPanes(options);
+    const pane = panes.find(p => key(p.session_id) === key(session_id));
+    if (!pane || pane.tab_id !== 0 || panes.filter(p => p.window_id === pane.window_id).length !== 1) return;
+    const { window_id } = pane;
+    const { tabs } = await listTabs({ window_id }, options);
+    if (tabs.length !== 1 || tabs[0].pane_count !== 1) return;
+    return { ...await resolveWindow(window_id, options, [pane]), window_id };
+  }
+
+  async function closePane({ session_id }, options) {
+    let last;
+    try { last = await lastPaneWindow(session_id, options); }
+    catch { options.signal.throwIfAborted(); } // The pane can still be closed by its session ID.
+    const result = await mutate(['kill-pane', '-t', session_id], options);
+    if (!last || !result.ok) return result;
+    const { native_id, pid, window_id } = last;
+    const response = { ...result, window_id };
+    const pending = { ...response, window_closed: false, pending: true,
+      note: 'Pane closure requested. Window closure is unconfirmed. Do not retry automatically.' };
+    try {
+      // Allow Terminal to close its own window first. Missing API data alone never authorizes closure.
+      for (let i = 0; i < 6; i++) {
+        await delay(80, undefined, { signal: options.signal });
+        if (!present(native_id, pid)) return { ...response, window_closed: true };
+      }
+      const { windows } = await listWindows(options);
+      if (windows.some(w => w.window_id === window_id && w.tab_count !== 0)) return pending;
+      if (!present(native_id, pid)) return { ...response, window_closed: true };
+      if (!emptyStrip(native_id)) return pending;
+      const closed = await closeHost(options.system, last, options.signal);
+      return closed.closed ? { ...response, window_closed: true } : pending;
+    } catch { return pending; }
+  }
+
   const api = {
-    mode, close: () => shutdown.abort(), doctor, startWindow, listWindows: (_, options) => listWindows(options), listTabs, listPanes,
-    listNativeWindows: async (_, options) => ({ mode, windows: listNativeWindows(options.system) }),
-    closeWindow: async (values, options) => ({ mode, ...await closeNativeWindow(options.system, values,
-      options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal) }),
-    listCaptureTabs: async (values, options) => ({ mode, ...listCaptureTabs(options.system, values) }),
-    captureTab: async (values, options) => ({ mode, ...await captureTab(options.system, values,
-      options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal) }),
-    setWindowState: async (values, options) => ({ mode, ...await changeWindowState(options.system, values,
-      options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal) }),
-    listTerminals: async (_, options) => {
+    mode, close: () => shutdown.abort(), doctor, startWindow, listTabs, listPanes,
+    listWindows: async (_, options) => addWindowDetails(await listWindows(options), null, options),
+    closeWindow: async ({ window_id }, options) => {
+      const target = await resolveWindow(window_id, options);
+      return { mode, window_id, ...await closeHost(options.system, target, options.signal) };
+    },
+    captureTab: async ({ window_id, tab_id }, options) => {
+      const target = await resolveWindow(window_id, options);
+      const readTabs = async () => (await listTabs({ window_id }, options)).tabs;
+      return { mode, window_id, ...await captureTab(options.system,
+        { ...target, tabs: await readTabs(), tab_id, readTabs }, options.signal) };
+    },
+    setWindowState: async ({ window_id, state, foreground }, options) => {
+      const target = await resolveWindow(window_id, options);
+      return { mode, window_id, ...await changeWindowState(options.system, { ...target, state, foreground }, options.signal) };
+    },
+    listTerminals: async ({ window_id }, options) => {
       const { windows, ...connection } = await listWindows(options);
       const result = [];
       for (const window of windows) {
+        if (window_id !== undefined && window.window_id !== window_id) continue;
         const { tabs } = await listTabs({ window_id: window.window_id }, options);
         const nested = [];
         for (const tab of tabs) nested.push({ ...tab, panes: (await listPanes({ window_id: window.window_id, tab_id: tab.tab_id }, options)).panes });
         result.push({ ...window, tabs: nested });
       }
-      return { ...connection, windows: result };
+      return addWindowDetails({ ...connection, windows: result }, result.flatMap(w => w.tabs.flatMap(t => t.panes)), options);
     },
     listProfiles: async (_, options) => ({ mode, ...await cli(['list-profiles'], options) }),
     activePane: async (_, options) => ({ mode, ...await cli(['active-pane'], options) }),
@@ -195,7 +292,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     },
     createTab: async (values, options) => mutate(['new-tab', ...flags(values, { window_id: '-w', profile: '-p', command: '-c', title: '-n', cwd: '-d' }), ...(values.background ? ['--background'] : [])], options),
     splitPane: async (values, options) => mutate(['split-pane', '-t', values.session_id, ...flags(values, { direction: '-d', size: '-s', command: '-c', profile: '-p' })], options),
-    closePane: async ({ session_id }, options) => mutate(['kill-pane', '-t', session_id], options),
+    closePane,
     focusPane: async ({ session_id }, options) => mutate(['focus-pane', '-t', session_id], options),
   };
   const mutating = new Set(['startWindow', 'closeWindow', 'sendText', 'sendKeys', 'createTab', 'splitPane', 'closePane', 'focusPane', 'setWindowState', 'captureTab']);
@@ -204,7 +301,8 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   for (const [name, method] of Object.entries(api)) {
     if (typeof method === 'function' && name !== 'close') {
       api[name] = (values = {}, options = {}) => {
-        const invoke = async () => method(values, { ...options, system: await inspect(options.signal) });
+        const signal = options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal;
+        const invoke = async () => method(values, { ...options, signal, system: await inspect(signal) });
         if (!mutating.has(name)) return invoke();
         const operation = mutations.then(invoke);
         mutations = operation.catch(() => {});

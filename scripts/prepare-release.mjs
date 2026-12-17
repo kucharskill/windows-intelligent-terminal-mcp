@@ -13,12 +13,15 @@ const expected = [
   'package.json', 'README.md', 'LICENSE', 'docs/keyboard.md', 'docs/examples/mc.md',
   'src/index.js', 'src/server.js', 'src/terminal.js', 'src/history.js',
   'src/elevation.js', 'src/windows.js', 'src/capture.js', 'src/keys.js',
-].sort();
-try {
-  await access('src/admin-client.js');
-  expected.push('src/admin-client.js');
-  expected.sort();
-} catch (error) { if (error.code !== 'ENOENT') throw error; }
+];
+// A release queue can include commits from before these modules were introduced.
+for (const file of ['src/admin-client.js', 'src/console-owner.js']) {
+  try {
+    await access(file);
+    expected.push(file);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+expected.sort();
 if (JSON.stringify(archive.files.map(file => file.path).sort()) !== JSON.stringify(expected)) {
   throw new Error('Unexpected files in the npm archive.');
 }

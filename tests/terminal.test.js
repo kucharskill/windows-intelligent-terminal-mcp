@@ -188,3 +188,71 @@ test('shutdown aborts an active CLI child instead of leaving it behind', async (
   terminal.close();
   await assert.rejects(operation, /anulowana/);
 });
+
+function windowFixture({ handles = { 12: '71' }, moved = false, empty = true, remaining = [], extra = [] } = {}) {
+  const calls = [], closed = [];
+  const pane = { session_id: 'P', pid: 12, tab_id: 0, window_id: 2 };
+  let reads = 0;
+  const terminal = createTerminal(active, {
+    inspect: async () => active,
+    execute: async (_, args) => {
+      const command = args[1];
+      calls.push(command);
+      const values = {
+        'list-windows': { windows: calls.includes('kill-pane') ? remaining : [{ window_id: 2 }, { window_id: 3 }] },
+        'list-tabs': { tabs: [{ tab_id: 0, window_id: 2, pane_count: 1 + extra.length }] },
+        'kill-pane': { ok: true, session_id: 'P' },
+      };
+      if (command === 'list-panes') {
+        values[command] = { panes: moved && reads++ ? [] : [pane, ...extra] };
+      }
+      return { stdout: JSON.stringify(values[command]) };
+    },
+    owners: async () => handles,
+    nativeWindows: () => ['71', '72'].map(native_id => ({ native_id, pid: 1, title: 'Same' })),
+    closeHost: async (_, target) => { closed.push(target.native_id); return { closed: true }; },
+    present: () => true,
+    emptyStrip: () => empty,
+  });
+  return { terminal, calls, closed };
+}
+
+test('window IDs are resolved per call and never exposed as native handles', async () => {
+  const handles = { 12: '71' };
+  const { terminal, closed } = windowFixture({ handles });
+  const result = await terminal.listTerminals({ window_id: 2 });
+  assert.equal(result.windows.length, 1);
+  assert.equal(result.windows[0].pid, 1);
+  assert.equal(result.windows[0].tabs[0].panes[0].pid, 12);
+  assert(!JSON.stringify(result).includes('native_id'));
+  handles[12] = '72';
+  assert.deepEqual(await terminal.closeWindow({ window_id: 2 }), { mode: 'user', window_id: 2, closed: true });
+  assert.deepEqual(closed, ['72']);
+});
+
+test('missing, foreign, conflicting or stale pane owners cannot close a window', async () => {
+  for (const options of [{ handles: {} }, { handles: { 12: '999' } }, { moved: true },
+    { handles: { 12: '71', 13: '72' }, extra: [{ window_id: 2, session_id: 'Q', pid: 13, tab_id: 0 }] }]) {
+    const { terminal, closed } = windowFixture(options);
+    await assert.rejects(terminal.closeWindow({ window_id: 2 }), /Refresh list_terminals/);
+    assert.deepEqual(closed, []);
+  }
+});
+
+test('closing one of multiple panes never requests window closure', async () => {
+  const { terminal, closed } = windowFixture({ extra: [{ window_id: 2, session_id: 'Q', pid: 13, tab_id: 0 }] });
+  const result = await terminal.closePane({ session_id: 'P' });
+  assert.equal(result.window_closed, undefined);
+  assert.deepEqual(closed, []);
+});
+
+test('an empty host is closed only after the last pane is gone from both views', async () => {
+  for (const options of [{ empty: false }, { remaining: [{ window_id: 2, tab_count: 1 }] }, {}]) {
+    const { terminal, calls, closed } = windowFixture(options);
+    const result = await terminal.closePane({ session_id: '{p}' });
+    const expected = options.empty !== false && !options.remaining;
+    assert.equal(result.window_closed, expected);
+    assert.deepEqual(closed, expected ? ['71'] : []);
+    assert.equal(calls.filter(c => c === 'kill-pane').length, 1);
+  }
+});

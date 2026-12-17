@@ -60,13 +60,15 @@ test('MCP rejects missing target, bad GUID, NUL, oversized text and unknown keys
   assert.equal(calls.length, 0);
 });
 
-test('capture returns MCP image content and refuses API tab IDs in place of capture identifiers', async t => {
+test('capture accepts the active tab or an explicit zero-based tab ID', async t => {
   const { client, calls } = await fixture(t);
-  for (const args of [{ native_id: '123', tab_id: 0 }, { window_id: 1 }, { native_id: '123', capture_tab_id: 'active' }]) {
+  for (const args of [{ native_id: '123', tab_id: 0 }, { window_id: 1, tab_id: -1 }, { window_id: 1, capture_tab_id: 'active' }]) {
     assert.equal((await client.callTool({ name: 'capture_tab', arguments: args })).isError, true);
   }
   assert.equal(calls.length, 0);
-  const result = await client.callTool({ name: 'capture_tab', arguments: { native_id: '123', capture_tab_id: '42.12.4.89' } });
+  assert(!(await client.callTool({ name: 'capture_tab', arguments: { window_id: 1 } })).isError);
+  const result = await client.callTool({ name: 'capture_tab', arguments: { window_id: 1, tab_id: 0 } });
+  assert.deepEqual(calls.map(c => c.values), [{ window_id: 1 }, { window_id: 1, tab_id: 0 }]);
   assert(!result.isError); assert.equal(result.content[1].type, 'image'); assert.equal(result.content[1].mimeType, 'image/png');
   assert.equal(JSON.parse(result.content[0].text).data, undefined);
 });
@@ -97,30 +99,32 @@ test('MCP advertises the key standard and validates portable MC requests', async
   assert.equal(calls.length, 1);
 });
 
-test('native window tools require a separate HWND identifier and a known state', async t => {
+test('one window ID is used for discovery and state changes', async t => {
   const { client, calls } = await fixture(t);
   const { tools } = await client.listTools();
-  assert.match(tools.find(tool => tool.name === 'list_native_windows').description, /NOT the API window_id/);
-  for (const args of [{ window_id: 1, state: 'maximize' }, { native_id: '0', state: 'restore' }, { native_id: '123', state: 'unknown' }]) {
+  assert.doesNotMatch(JSON.stringify(tools), /native_id|capture_tab_id|list_native_windows|list_capture_tabs|HWND|UI Automation/);
+  assert.deepEqual(tools.find(t => t.name === 'capture_tab').inputSchema.required, ['window_id']);
+  assert.deepEqual(tools.find(t => t.name === 'set_window_state').inputSchema.required, ['window_id', 'state']);
+  for (const args of [{ pid: 1, state: 'maximize' }, { native_id: '1', state: 'restore' }, { window_id: 1, state: 'unknown' }]) {
     const result = await client.callTool({ name: 'set_window_state', arguments: args });
     assert.equal(result.isError, true);
   }
   assert.equal(calls.length, 0);
-  const valid = await client.callTool({ name: 'set_window_state', arguments: { native_id: '123', state: 'restore' } });
+  const valid = await client.callTool({ name: 'set_window_state', arguments: { window_id: 1, state: 'restore' } });
   assert(!valid.isError);
   assert.equal(calls[0].values.foreground, false);
 });
 
-test('close_window requires an explicit HWND and advertises destructive non-retryable behavior', async t => {
+test('close_window requires an explicit window_id and advertises destructive non-retryable behavior', async t => {
   const { client, calls } = await fixture(t);
   const { tools } = await client.listTools();
   const tool = tools.find(tool => tool.name === 'close_window');
   assert.equal(tool.annotations.destructiveHint, true);
   assert.equal(tool.annotations.idempotentHint, false);
-  for (const args of [{}, { window_id: 1 }, { native_id: '0' }]) {
+  for (const args of [{}, { window_id: 0 }, { pid: 1 }, { native_id: '123' }, { window_id: 1, pid: 2 }]) {
     assert.equal((await client.callTool({ name: 'close_window', arguments: args })).isError, true);
   }
   assert.equal(calls.length, 0);
-  assert(!(await client.callTool({ name: 'close_window', arguments: { native_id: '123' } })).isError);
+  assert(!(await client.callTool({ name: 'close_window', arguments: { window_id: 1 } })).isError);
   assert.equal(calls[0].key, 'closeWindow');
 });

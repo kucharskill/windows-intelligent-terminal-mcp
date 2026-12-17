@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { captureTab } from '../src/capture.js';
 
-function fixture({ failFrame = false, failRestore = false, signal } = {}) {
+function fixture({ failFrame = false, failRestore = false, signal, layout, after } = {}) {
   let selected = 'original', closed = false;
   const actions = [];
-  const tabs = ['original', 'target'].map(capture_tab_id => ({ capture_tab_id, title: capture_tab_id,
-    selected: () => selected === capture_tab_id,
+  const tabs = ['original', 'target'].map(name => ({ name, title: name,
+    selected: () => selected === name,
     select: () => {
-      actions.push(capture_tab_id);
-      if (failRestore && capture_tab_id === 'original') throw new Error('original closed');
-      selected = capture_tab_id;
+      actions.push(name);
+      if (failRestore && name === 'original') throw new Error('original closed');
+      selected = name;
     } }));
+  const readTabs = () => tabs.map(({ title, selected }, tab_id) => ({ title, tab_id, is_active: selected() }));
   return {
     actions, get closed() { return closed; }, get selected() { return selected; },
-    run: () => captureTab({}, { native_id: '123', capture_tab_id: 'target' }, signal, {
+    run: () => captureTab({}, { native_id: '123', tab_id: 1, tabs: layout ?? readTabs(), readTabs: after ?? readTabs }, signal, {
       verify: () => {}, open: () => ({ tabs, close: () => { closed = true; } }),
       frame: async () => { actions.push('capture'); if (failFrame) throw new Error('frame failed'); return { data: 'png', mimeType: 'image/png', width: 1, height: 1 }; },
     }),
@@ -23,7 +24,7 @@ function fixture({ failFrame = false, failRestore = false, signal } = {}) {
 test('capture selects the requested tab and restores the previous tab before returning', async () => {
   const f = fixture(); const image = await f.run();
   assert.deepEqual(f.actions, ['target', 'capture', 'original']);
-  assert.equal(image.capture_tab_id, 'target'); assert.equal(image.previous_tab_restored, true);
+  assert.equal(image.tab_id, 1); assert.equal(image.previous_tab_restored, true);
   assert.equal(f.selected, 'original'); assert(f.closed);
 });
 test('capture failure still restores the previous tab and releases UIA', async () => {
@@ -37,4 +38,17 @@ test('cancellation after selection still restores the previous tab', async () =>
 });
 test('restoration failure is reported, never hidden behind a successful image', async () => {
   const f = fixture({ failRestore: true }); await assert.rejects(f.run(), /przywrócić poprzedniej zakładki/); assert(f.closed);
+});
+
+test('unverified tab order refuses to select or return an image', async () => {
+  const f = fixture({ layout: [{ title: 'target', tab_id: 0, is_active: true }, { title: 'original', tab_id: 1 }] });
+  await assert.rejects(f.run(), /layout/);
+  assert.deepEqual(f.actions, []);
+  assert(f.closed);
+});
+test('a layout change during capture discards the frame and restores the previous selection', async () => {
+  const f = fixture({ after: () => [] });
+  await assert.rejects(f.run(), /changed during capture/);
+  assert.equal(f.selected, 'original');
+  assert(f.closed);
 });
