@@ -37,7 +37,9 @@ Use `intelligent-terminal` for ordinary terminals and `intelligent-terminal-admi
 Adapt the enclosing configuration format to your MCP client. Use `npx.cmd` if its Windows launcher requires the full command name. The process communicates over stdio. Each new launch checks npm for the latest version. Running connections keep their loaded code until restarted.
 
 > [!TIP]
-> To limit the impact of duplicate and orphaned MCP processes in applications such as Codex, Claude Code, etc., we recommend running this server through [mcpLazyProxy](https://github.com/kucharskill/mcpLazyProxy).
+> To reduce duplicate and orphaned MCP processes and avoid filling the AI model’s context with unused tool definitions in applications such as Codex and Claude Code, we recommend using [MCP Hub Launcher](https://github.com/kucharskill/MCPHubLauncher) on Windows x64.
+>
+> It combines lightweight, on-demand tool discovery with [MCPHub](https://github.com/samanhappy/mcphub) for centralized server management, shared connections, on-demand startup, and automatic shutdown of idle stdio servers.
 
 To run from a source checkout, use `npm ci` followed by `node src/index.js`. The checkout's `.npmrc` disables dependency installation scripts.
 
