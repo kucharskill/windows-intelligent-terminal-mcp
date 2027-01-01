@@ -84,7 +84,7 @@ it history 152 --output --chars 4000
 it --admin list
 ```
 
-Commands and captured text may contain secrets. History is local to `%LOCALAPPDATA%\windows-intelligent-terminal-mcp\history`. It stores the requested snapshot even when only changes are printed. The directory filter uses the caller's working directory. Glob filters match the entire string, ignoring case. Use `*` for any number of characters and `?` for one.
+Commands and captured text may contain secrets. History is local to `%LOCALAPPDATA%\windows-intelligent-terminal-cli\history`. The CLI starts with an empty history and leaves earlier data in its original folder. It stores the requested snapshot even when only changes are printed. The directory filter uses the caller's working directory. Glob filters match the entire string, ignoring case. Use `*` for any number of characters and `?` for one.
 
 Elevated windows have separate IDs and history filtering. The first elevated command requests UAC. The helper accepts subsequent elevated commands in the same user session until two hours after the last command finishes or the CLI confirms closure of the last elevated pane. Only run this version in a trusted user session. Help and version checks do not request elevation.
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { openHistory, migrateHistory } from '../src/history.js';
+import { openHistory, historyPath } from '../src/history.js';
 
 function fixture(t) {
   const base = fileURLToPath(new URL('../.tmp/tests/', import.meta.url));
@@ -14,22 +14,12 @@ function fixture(t) {
   return { dir, path: join(dir, 'interactions.sqlite'), warn: () => {} };
 }
 
-test('history migration copies a live database once without overwriting newer history', t => {
+test('CLI history uses a separate database and starts empty', t => {
+  assert.ok(historyPath.endsWith(join('windows-intelligent-terminal-cli', 'history', 'interactions.sqlite')));
   const options = fixture(t);
-  const destination = join(options.dir, 'new-location', 'interactions.sqlite');
-  const source = openHistory('user', options);
-  try {
-    source.record('send_text', { text: 'before migration' }, '2026-11-29T10:00:00.000Z');
-    migrateHistory(options.path, destination);
-    const migrated = openHistory('user', { ...options, path: destination });
-    try {
-      assert.equal(migrated.list({}).entries[0].command, 'before migration');
-      migrated.record('send_text', { text: 'new history' }, '2026-11-29T11:00:00.000Z');
-      migrateHistory(options.path, destination);
-      assert.deepEqual(migrated.list({}).entries.map(row => row.command), ['new history', 'before migration']);
-      assert.equal(source.list({}).entries.length, 1);
-    } finally { migrated.close(); }
-  } finally { source.close(); }
+  const history = openHistory('user', options);
+  try { assert.deepEqual(history.list({}).entries, []); }
+  finally { history.close(); }
 });
 
 test('corrupt database is preserved and the replacement keeps separate command and output fields', t => {

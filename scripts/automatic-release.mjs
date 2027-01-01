@@ -3,7 +3,7 @@ import { readFile, mkdir, copyFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Automatic releases start after the last MCP release.
+// The first CLI release follows this source commit.
 export const baseline = "4886328baa618be9f023be8d93abea3bdbae9440";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 export function nextVersion(versions, bump = "patch") {

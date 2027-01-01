@@ -1,30 +1,12 @@
 import { identifyDiff } from './diff.js';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, linkSync, mkdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdirSync, renameSync, rmdirSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
 export const historyPath = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
-  'windows-intelligent-terminal-mcp', 'history', 'interactions.sqlite');
-const legacyPath = fileURLToPath(new URL('../runtime/interactions.sqlite', import.meta.url));
-
-export function migrateHistory(source, destination) {
-  if (existsSync(destination) || !existsSync(source)) return;
-  mkdirSync(dirname(destination), { recursive: true });
-  const staging = destination + '.migration-' + randomUUID();
-  const db = new DatabaseSync(source, { readOnly: true });
-  try {
-    db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare('VACUUM INTO ?').run(staging);
-    try { linkSync(staging, destination); }
-    catch (error) { if (error.code !== 'EEXIST') throw error; }
-  } finally {
-    db.close();
-    if (existsSync(staging)) unlinkSync(staging);
-  }
-}
+  'windows-intelligent-terminal-cli', 'history', 'interactions.sqlite');
 
 function pattern(text) {
   if (text.length > 2048) throw new Error('Filter too long.');
@@ -101,13 +83,6 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
   let storage;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    if (path === historyPath) {
-      try { migrateHistory(legacyPath, path); }
-      catch (error) {
-        warn(`History migration failed; using the original database. ${error.message}`);
-        path = legacyPath;
-      }
-    }
     try { storage = open(path); }
     catch (error) {
       if (!isCorrupt(error)) throw error;

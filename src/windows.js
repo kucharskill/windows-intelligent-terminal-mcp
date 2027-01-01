@@ -21,11 +21,11 @@ const openToken = advapi.func('bool __stdcall OpenProcessToken(void *process, ui
 const tokenInfo = advapi.func('bool __stdcall GetTokenInformation(void *token, int kind, _Out_ uint32_t *value, uint32_t size, _Out_ uint32_t *returned)');
 const getPackages = kernel.func('long __stdcall GetPackagesByPackageFamily(str16 family, _Inout_ uint32_t *count, void *names, _Inout_ uint32_t *length, void *buffer)');
 const packagePath = kernel.func('long __stdcall GetPackagePathByFullName(str16 name, _Inout_ uint32_t *length, void *buffer)');
-const Entry = koffi.struct('TerminalMcpProcessEntry', { size: 'uint32_t', usage: 'uint32_t', pid: 'uint32_t', heap: 'uintptr_t', module: 'uint32_t',
+const Entry = koffi.struct('TerminalCliProcessEntry', { size: 'uint32_t', usage: 'uint32_t', pid: 'uint32_t', heap: 'uintptr_t', module: 'uint32_t',
   threads: 'uint32_t', parent: 'uint32_t', priority: 'int32_t', flags: 'uint32_t', name: koffi.array('char16_t', 260) });
 const snapshot = kernel.func('void * __stdcall CreateToolhelp32Snapshot(uint32_t flags, uint32_t pid)');
-const firstProcess = kernel.func('bool __stdcall Process32FirstW(void *snapshot, _Inout_ TerminalMcpProcessEntry *entry)');
-const nextProcess = kernel.func('bool __stdcall Process32NextW(void *snapshot, _Inout_ TerminalMcpProcessEntry *entry)');
+const firstProcess = kernel.func('bool __stdcall Process32FirstW(void *snapshot, _Inout_ TerminalCliProcessEntry *entry)');
+const nextProcess = kernel.func('bool __stdcall Process32NextW(void *snapshot, _Inout_ TerminalCliProcessEntry *entry)');
 const fileAttributes = kernel.func('uint32_t __stdcall GetFileAttributesW(str16 path)');
 const searchPath = kernel.func('uint32_t __stdcall SearchPathW(str16 path, str16 name, str16 extension, uint32_t size, void *buffer, void *part)');
 const versionLibrary = koffi.load('version.dll');
@@ -224,13 +224,13 @@ export function inspectSystem(signal, includeTree = false) {
   return { installation, elevated: processInfo(process.pid).elevated, processes, snapshot };
 }
 
-const Rect = koffi.struct('TerminalMcpRect', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' });
-const EnumWindowCallback = koffi.proto('bool __stdcall TerminalMcpEnumWindow(void *hwnd, intptr_t param)');
-const enumWindows = user.func('bool __stdcall EnumWindows(TerminalMcpEnumWindow *callback, intptr_t param)');
+const Rect = koffi.struct('TerminalCliRect', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' });
+const EnumWindowCallback = koffi.proto('bool __stdcall TerminalCliEnumWindow(void *hwnd, intptr_t param)');
+const enumWindows = user.func('bool __stdcall EnumWindows(TerminalCliEnumWindow *callback, intptr_t param)');
 const windowPid = user.func('uint32_t __stdcall GetWindowThreadProcessId(void *hwnd, _Out_ uint32_t *pid)');
 const windowTextLength = user.func('int __stdcall GetWindowTextLengthW(void *hwnd)');
 const windowText = user.func('int __stdcall GetWindowTextW(void *hwnd, void *text, int count)');
-const windowRect = user.func('bool __stdcall GetWindowRect(void *hwnd, _Out_ TerminalMcpRect *rect)');
+const windowRect = user.func('bool __stdcall GetWindowRect(void *hwnd, _Out_ TerminalCliRect *rect)');
 const isVisible = user.func('bool __stdcall IsWindowVisible(void *hwnd)');
 const isMinimized = user.func('bool __stdcall IsIconic(void *hwnd)');
 const isMaximized = user.func('bool __stdcall IsZoomed(void *hwnd)');
@@ -334,10 +334,10 @@ export async function changeWindowState(system, { native_id, pid, state, foregro
   throw new Error('Windows nie potwierdził zmiany stanu okna w ciągu 2 s. Sprawdź it list przed ponowieniem.');
 }
 
-const ExecuteInfo = koffi.struct('TerminalMcpExecuteInfo', { cbSize: 'uint32_t', fMask: 'uint32_t', hwnd: 'void *', lpVerb: 'str16', lpFile: 'str16',
+const ExecuteInfo = koffi.struct('TerminalCliExecuteInfo', { cbSize: 'uint32_t', fMask: 'uint32_t', hwnd: 'void *', lpVerb: 'str16', lpFile: 'str16',
   lpParameters: 'str16', lpDirectory: 'str16', nShow: 'int32_t', hInstApp: 'void *', lpIDList: 'void *', lpClass: 'str16', hkeyClass: 'void *',
   dwHotKey: 'uint32_t', hIcon: 'void *', hProcess: 'void *' });
-const executeElevated = shell.func('bool __stdcall ShellExecuteExW(_Inout_ TerminalMcpExecuteInfo *info)');
+const executeElevated = shell.func('bool __stdcall ShellExecuteExW(_Inout_ TerminalCliExecuteInfo *info)');
 const waitProcess = kernel.func('uint32_t __stdcall WaitForSingleObject(void *handle, uint32_t milliseconds)');
 const exitCode = kernel.func('bool __stdcall GetExitCodeProcess(void *handle, _Out_ uint32_t *code)');
 const processId = kernel.func('uint32_t __stdcall GetProcessId(void *handle)');
