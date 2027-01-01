@@ -34,7 +34,7 @@ for (const [prefix, parameter] of Object.entries({ 'Shift+': 2, 'Alt+': 3, 'Ctrl
 export const KEY_NAMES = Object.keys(sequences);
 export const isSupportedKey = key => typeof key === 'string' && Object.hasOwn(sequences, key);
 export const KEYMAPS = ['xterm', 'application', 'mc'];
-export const KEY_GUIDE = 'Use W3C names for consecutive presses. ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Insert, Delete and F1-F12 accept any combination of Ctrl+, Alt+, Shift+ in that order. Enter, Tab, Escape, Backspace and single printable ASCII characters accept Alt+. Also supports Shift+Tab and Ctrl+a through Ctrl+z (either case). Use send_text for longer text or Unicode.';
+export const KEY_GUIDE = 'Use W3C names for consecutive presses. ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Insert, Delete and F1-F12 accept any combination of Ctrl+, Alt+, Shift+ in that order. Enter, Tab, Escape, Backspace and single printable ASCII characters accept Alt+. Also supports Shift+Tab and Ctrl+a through Ctrl+z (either case). Use it send for longer text or Unicode.';
 
 export function encodeKeys(keys, keymap = 'xterm') {
   if (!KEYMAPS.includes(keymap)) throw new Error('Nieobsługiwana mapa klawiszy.');

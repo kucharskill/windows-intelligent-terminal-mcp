@@ -1,4 +1,4 @@
-// AttachConsole changes the console of the entire process. Keep it away from MCP stdio.
+// AttachConsole changes the console of the entire process. Keep the caller attached to its own console.
 import koffi from 'koffi';
 
 const kernel = koffi.load('kernel32.dll');

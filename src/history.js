@@ -1,3 +1,4 @@
+import { identifyDiff } from './diff.js';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, linkSync, mkdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
@@ -25,10 +26,15 @@ export function migrateHistory(source, destination) {
   }
 }
 
+function pattern(text) {
+  if (text.length > 2048) throw new Error('Filter too long.');
+  return text.toLowerCase().replace(/[!%_]/g, c => '!' + c).replaceAll('*', '%').replaceAll('?', '_');
+}
+
 function open(path) {
   const db = new DatabaseSync(path);
   try {
-    db.exec('PRAGMA busy_timeout = 100');
+    db.exec('PRAGMA busy_timeout = 2000');
     const check = db.prepare('PRAGMA quick_check(1)').get();
     if (check.quick_check !== 'ok') throw Object.assign(new Error('SQLite quick_check failed'), { errcode: 11 });
     db.exec(`CREATE TABLE IF NOT EXISTS interactions (
@@ -58,6 +64,7 @@ function open(path) {
     }
     db.exec(`CREATE INDEX IF NOT EXISTS interactions_time ON interactions(mode, timestamp, id);
       CREATE INDEX IF NOT EXISTS interactions_project ON interactions(mode, project_cwd, timestamp, id);`);
+    db.function('fold', value => value?.toLowerCase() ?? null);
     const insert = db.prepare(`INSERT INTO interactions
       (timestamp, connection_id, mode, tool, session_id, window_id, tab_id, command, enter_pressed, output, status, error, project_cwd, tab_title, window_title)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -124,6 +131,26 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
   return {
     close: () => storage.db.close(),
     contextId: connectionId,
+    diff(values, output) {
+      const { reader, full, session_id, max_lines = 200, last_prompt = false } = values;
+      if (!reader || typeof output?.content !== 'string') return output;
+      const { db } = storage;
+      const key = JSON.stringify([mode, paneKey(session_id), reader]);
+      const range = JSON.stringify([max_lines, last_prompt]);
+      const { content, ...meta } = output;
+      try {
+        db.exec('CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, scope TEXT, content TEXT, updated INTEGER)');
+        db.exec('BEGIN IMMEDIATE');
+        db.prepare("DELETE FROM snapshots WHERE updated < unixepoch() - 7200").run();
+        const old = db.prepare('SELECT content FROM snapshots WHERE id=? AND scope=?').get(key, range);
+        db.prepare('INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, unixepoch())').run(key, range, content);
+        db.exec('COMMIT');
+        return { ...meta, ...identifyDiff(full ? null : old?.content, content) };
+      } catch {
+        if (db.isTransaction) db.exec('ROLLBACK');
+        return { ...output, ...identifyDiff(null, content), base_saved: false };
+      }
+    },
     observe(operation, result) {
       if (operation === 'list-windows' && Array.isArray(result?.windows)) {
         windows.clear();
@@ -138,7 +165,7 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
         }
       }
     },
-    list({ start_at, end_at, context_id, project_cwd, session_id, window_id, tab_id, window_title, tab_title,
+    list({ cwd, text, title, pane, start_at, end_at, context_id, project_cwd, session_id, window_id, tab_id, window_title, tab_title,
       tool, status, id, last = 10, include_output = false, output_max_chars }) {
       if (output_max_chars !== undefined && (id === undefined || !include_output)) {
         throw new Error('output_max_chars wymaga id i include_output: true.');
@@ -153,11 +180,25 @@ export function openHistory(mode, { path = historyPath, warn = console.error } =
         ['project_cwd = ?', project_cwd && normalizeProject(project_cwd)],
         ["lower(trim(session_id, '{}')) = ?", paneKey(session_id)], ['window_id = ?', window_id], ['tab_id = ?', tab_id],
         ['instr(lower(window_title), lower(?)) > 0', window_title], ['instr(lower(tab_title), lower(?)) > 0', tab_title],
-        ['tool = ?', tool], ['status = ?', status], ['id = ?', id],
+        [tool === 'close' ? "tool IN (?, 'close_pane', 'close_window')" : 'tool = ?', tool], ['status = ?', status], ['id = ?', id],
       ]) {
         if (value === undefined) continue;
         clauses.push(clause);
         parameters.push(value);
+      }
+      for (const [field, value] of [['project_cwd', cwd], ['command', text]]) {
+        if (value === undefined) continue;
+        clauses.push(`fold(${field}) LIKE ? ESCAPE '!'`);
+        parameters.push(pattern(value));
+      }
+      if (title !== undefined) {
+        clauses.push("(fold(window_title) LIKE ? ESCAPE '!' OR fold(tab_title) LIKE ? ESCAPE '!')");
+        parameters.push(pattern(title), pattern(title));
+      }
+      if (pane) {
+        const part = pane.split('/').at(-1);
+        clauses.push("replace(lower(trim(session_id, '{}')), '-', '') LIKE ?");
+        parameters.push(part.startsWith('p:') ? part.slice(2) + '%' : paneKey(part).replaceAll('-', ''));
       }
       const command = id === undefined ? 'substr(command, 1, 1000) AS command, length(command) > 1000 AS command_truncated' : 'command';
       const output = include_output ? ', substr(output, -?) AS output, length(output) > ? AS output_truncated' : '';

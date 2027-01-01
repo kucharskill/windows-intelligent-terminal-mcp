@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, copyFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Automatic releases start after the source-only publication baseline.
-export const baseline = "7d234444d5c200fff78a837c1b7103949c43aa3c";
+// Automatic releases start after the last MCP release.
+export const baseline = "4886328baa618be9f023be8d93abea3bdbae9440";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 export function nextVersion(versions, bump = "patch") {
   if (!["patch", "minor", "major"].includes(bump)) throw new Error("Invalid release increment.");
@@ -40,13 +40,14 @@ async function api(path, init = {}) {
 }
 
 export async function releaseAll(cwd = process.cwd(), { base = baseline } = {}) {
-  if (process.env.GITHUB_REPOSITORY !== "kucharskill/windows-intelligent-terminal-mcp") throw new Error("Unexpected release repository.");
+  if (process.env.GITHUB_REPOSITORY !== "kucharskill/windows-intelligent-terminal-cli") throw new Error("Unexpected release repository.");
   if (process.env.GITHUB_ACTIONS !== "true" || !process.env.GITHUB_TOKEN || !process.env.npm_execpath) throw new Error("Automatic releases must run in GitHub Actions with npm available.");
   git(cwd, "fetch", "origin", "refs/heads/main:refs/remotes/origin/main", "--tags");
   git(cwd, "config", "user.name", "github-actions[bot]");
   git(cwd, "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
   await mkdir(join(cwd, ".tmp", "automatic-releases"), { recursive: true });
-  for (const source of pendingSources(cwd, base)) {
+  const sources = pendingSources(cwd, base);
+  for (const source of sources) {
     let assigned = assignedRelease(cwd, source);
     if (assigned && await api(`/releases/tags/v${assigned.version}`)) continue;
     const directory = resolve(cwd, ".tmp", "automatic-releases", source);
@@ -76,6 +77,12 @@ export async function releaseAll(cwd = process.cwd(), { base = baseline } = {}) 
       execFileSync(process.execPath, [resolve(cwd, "scripts/prepare-release.mjs")], { cwd: directory, stdio: "inherit" });
       execFileSync(process.execPath, [resolve(cwd, "scripts/check-packed.mjs")], { cwd: directory, stdio: "inherit" });
       const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+      if (source === sources[0] && (await fetch(`https://registry.npmjs.org/${pkg.name}`)).status === 404) {
+        const archive = `${pkg.name}-${assigned.version}.tgz`;
+        await copyFile(join(directory, ".tmp", "releases", archive), join(cwd, ".tmp", archive));
+        console.log("First publication requires npm owner confirmation. Rerun after publishing the verified archive.");
+        return;
+      }
       execFileSync(process.execPath, [process.env.npm_execpath, "run", "release:publish"], {
         cwd: directory, stdio: "inherit", env: { ...process.env, RELEASE_TAG: `v${assigned.version}`, RELEASE_PRERELEASE: "false", PACKAGE_ARCHIVE: join(".tmp", "releases", `${pkg.name}-${assigned.version}.tgz`) },
       });

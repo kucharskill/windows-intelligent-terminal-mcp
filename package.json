@@ -1,8 +1,8 @@
 {
-  "name": "windows-intelligent-terminal-mcp",
+  "name": "windows-intelligent-terminal-cli",
   "version": "0.2.0",
   "bin": {
-    "windows-intelligent-terminal-mcp": "src/index.js"
+    "it": "src/it.js"
   },
   "files": [
     "src/",
@@ -15,13 +15,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/kucharskill/windows-intelligent-terminal-mcp.git"
+    "url": "https://github.com/kucharskill/windows-intelligent-terminal-cli.git"
   },
-  "homepage": "https://github.com/kucharskill/windows-intelligent-terminal-mcp#readme",
+  "homepage": "https://github.com/kucharskill/windows-intelligent-terminal-cli#readme",
   "bugs": {
-    "url": "https://github.com/kucharskill/windows-intelligent-terminal-mcp/issues"
+    "url": "https://github.com/kucharskill/windows-intelligent-terminal-cli/issues"
   },
-  "description": "Local MCP server for Microsoft Intelligent Terminal",
+  "description": "Control Microsoft Intelligent Terminal windows, tabs and panes from the Windows command line.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -30,11 +30,10 @@
     "win32"
   ],
   "scripts": {
-    "start": "node src/index.js",
-    "start:admin": "node src/index.js --admin",
-    "list": "node src/index.js --list",
-    "doctor": "node src/index.js --doctor",
-    "check": "node --check src/index.js && node --check src/terminal.js && node --check src/server.js && node --check src/history.js && node --check src/elevation.js && node --check src/keys.js && node --check src/console-owner.js && node --check src/windows.js && node --check src/capture.js && node --check scripts/automatic-release.mjs && node --check scripts/prepare-release.mjs && node --check scripts/publish-release.mjs && node --check scripts/check-packed.mjs",
+    "start": "node src/it.js",
+    "list": "node src/it.js list",
+    "doctor": "node src/it.js doctor",
+    "check": "node scripts/check.mjs",
     "test": "node --test tests/*.test.js",
     "release:auto": "node scripts/automatic-release.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
@@ -42,10 +41,9 @@
     "release:check": "node scripts/check-packed.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/server": "2.4.0",
     "@screen-capture/node": "1.1.0",
+    "commander": "^15.1.0",
     "koffi": "3.3.7",
-    "zod": "4.6.7"
+    "yaml": "^2.9.1"
   }
 }

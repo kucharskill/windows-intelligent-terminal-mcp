@@ -9,7 +9,7 @@ This standalone PowerShell workaround applies to the Microsoft Intelligent Termi
 Run this command in PowerShell as your normal Windows user:
 
 ```powershell
-irm https://raw.githubusercontent.com/kucharskill/windows-intelligent-terminal-mcp/main/fixes/intelligent-terminal-default-console/install.ps1 | iex
+irm https://raw.githubusercontent.com/kucharskill/windows-intelligent-terminal-cli/main/fixes/intelligent-terminal-default-console/install.ps1 | iex
 ```
 
 The command downloads and executes the installer from this repository. You can inspect [install.ps1](install.ps1) and [repair-default-terminal.ps1](repair-default-terminal.ps1) first.

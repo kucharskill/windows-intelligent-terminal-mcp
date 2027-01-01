@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { processTree } from '../src/windows.js';
+import { errorCode } from '../src/cli.js';
 import { createTerminal } from '../src/terminal.js';
 
 const installed = { elevated: false, installation: { version: 'test', wtcli: process.execPath }, processes: [] };
@@ -53,7 +55,7 @@ test('unknown privilege is reported rather than treated as a dead process', asyn
 test('mutating timeout does not retry and reports uncertain outcome', async () => {
   let launches = 0;
   const terminal = createTerminal(active, { inspect: async () => active, execute: async () => { launches++; throw Object.assign(new Error('timeout'), { killed: true }); } });
-  await assert.rejects(terminal.sendText({ session_id: 'test', text: 'echo once', enter: true }), /Nie ponawiaj automatycznie/);
+  await assert.rejects(terminal.sendText({ session_id: 'test', text: 'echo once', enter: true }), { code: 'IT_SEND_UNCERTAIN', message: /Nie ponawiaj automatycznie/ });
   assert.equal(launches, 1);
 });
 
@@ -134,6 +136,7 @@ test('a failed read preserves acknowledgement and does not repeat sent input', a
   const result = await terminal.sendText({ session_id: 'test', text: 'exit', enter: true, read_after_ms: 0 });
   assert.deepEqual(calls, ['send-keys', 'capture-pane']);
   assert.equal(result.ok, true);
+  assert.equal(result.sent, true);
   assert.match(result.output_error, /pane closed/);
 });
 
@@ -152,14 +155,15 @@ test('compound tree uses one OS snapshot and explicit IDs for every tab/pane', a
   const terminal = createTerminal(active, { inspect: async () => { inspections++; return active; }, execute: async (_, args) => {
     calls.push(args);
     const value = args[1] === 'list-windows' ? { windows: [{ window_id: 1 }, { window_id: 2 }] }
-      : args[1] === 'list-tabs' ? { tabs: [{ window_id: Number(args[3]), tab_id: 0 }] }
-        : { panes: [{ session_id: 'test' }] };
+      : args[1] === 'list-tabs' ? { tabs: [1, 2].map(window_id => ({ window_id, tab_id: 0 })) }
+        : { panes: [1, 2].map(window_id => ({ window_id, session_id: String(window_id) })) };
     return { stdout: JSON.stringify(value) };
   } });
   const tree = await terminal.listTerminals();
   assert.equal(tree.windows.length, 2);
   assert.equal(inspections, 1);
-  assert(calls.some(args => args.join(' ') === '--json list-panes -w 2 -t 0'));
+  assert.deepEqual(calls.map(args => args.join(' ')), ['--json list-windows', '--json list-tabs -w 0', '--json list-panes -t 0']);
+  assert.equal(tree.windows[1].tabs[0].panes[0].session_id, '2');
 });
 
 test('concurrent writes retain request order even when OS inspection is asynchronous', async () => {
@@ -223,7 +227,7 @@ test('window IDs are resolved per call and never exposed as native handles', asy
   const result = await terminal.listTerminals({ window_id: 2 });
   assert.equal(result.windows.length, 1);
   assert.equal(result.windows[0].pid, 1);
-  assert.deepEqual(result.windows[0].tabs[0].panes, [{ session_id: 'P' }]);
+  assert.deepEqual(result.windows[0].tabs[0].panes, [{ session_id: 'P', pid: 12 }]);
   assert(!JSON.stringify(result).includes('native_id'));
   handles[12] = '72';
   assert.deepEqual(await terminal.closeWindow({ window_id: 2 }), { mode: 'user', window_id: 2, closed: true });
@@ -234,7 +238,7 @@ test('missing, foreign, conflicting or stale pane owners cannot close a window',
   for (const options of [{ handles: {} }, { handles: { 12: '999' } }, { moved: true },
     { handles: { 12: '71', 13: '72' }, extra: [{ window_id: 2, session_id: 'Q', pid: 13, tab_id: 0 }] }]) {
     const { terminal, closed } = windowFixture(options);
-    await assert.rejects(terminal.closeWindow({ window_id: 2 }), /Refresh list_terminals/);
+    await assert.rejects(terminal.closeWindow({ window_id: 2 }), /Refresh it list/);
     assert.deepEqual(closed, []);
   }
 });
@@ -257,7 +261,7 @@ test('an empty host is closed only after the last pane is gone from both views',
   }
 });
 
-test('compact lists keep positions, optional shell information and diagnostic window PID', async () => {
+test('compact lists keep positions, optional shell information and separate window and pane PIDs', async () => {
   const calls = [];
   const terminal = createTerminal(active, {
     inspect: async () => active,
@@ -270,7 +274,7 @@ test('compact lists keep positions, optional shell information and diagnostic wi
         'list-windows': { windows: [{ window_id: 7, title: 'Dev', tab_count: 2, is_focused: false }] },
         'list-tabs': { tabs: [0, 1].map(tab_id => ({ tab_id, window_id: 7, pane_count: 3, is_active: false })) },
         'list-panes': { panes: [pane, { ...pane, is_agent_pane: true, session_id: 'hidden' },
-          { session_id: 'q', shell: '', shell_version: '', title: '', is_active: false }] },
+          { session_id: 'q', pid: 0, shell: '', shell_version: '', title: '', is_active: false }] },
         'active-pane': pane,
       };
       return { stdout: JSON.stringify(data[args[1]]) };
@@ -283,7 +287,7 @@ test('compact lists keep positions, optional shell information and diagnostic wi
   assert(!calls.includes('list-tabs'));
   assert.deepEqual((await terminal.listTerminals({ depth: 'tabs', window_id: 7, tab_id: 1 })).windows,
     [{ ...window, tabs: [{ tab_id: 1 }] }]);
-  const summary = { session_id: 'p', title: 'work', cwd: 'C:\\work', size: '120x40', shell: 'pwsh', shell_version: '7.5', is_active: true };
+  const summary = { session_id: 'p', pid: 8, title: 'work', cwd: 'C:\\work', size: '120x40', shell: 'pwsh', shell_version: '7.5', is_active: true };
   assert.deepEqual(await terminal.listTerminals({ window_id: 7, tab_id: 0 }),
     { mode: 'user', windows: [{ ...window, tabs: [{ tab_id: 0, panes: [summary, { session_id: 'q' }] }] }] });
   assert.deepEqual(await terminal.activePane(), { mode: 'user', window_id: 7, tab_id: 0, ...summary });
@@ -321,4 +325,60 @@ test('the last ordinary pane can be outside tab zero and leave a built-in agent 
     assert.equal(result.window_closed, kind === 'agent');
     assert.deepEqual(closed, kind === 'agent' ? ['71'] : []);
   }
+});
+
+test('read after sending limits the returned tail without repeating input', async () => {
+  const calls = [];
+  const terminal = createTerminal(active, { inspect: () => active, execute: async (_, args) => {
+    calls.push(args[1]);
+    return { stdout: JSON.stringify(args[1] === 'capture-pane'
+      ? { content: 'one\ntwo\nthree', line_count: 3 } : { ok: true }) };
+  } });
+  const response = await terminal.sendKeys({ session_id: 'test', keys: ['Tab'], read_after_ms: 0, max_lines: 2 });
+  assert.equal(response.output.content, 'two\nthree');
+  assert.deepEqual(calls, ['send-keys', 'capture-pane']);
+});
+
+test('only cancellation after input dispatch makes delivery uncertain', async () => {
+  let calls = 0;
+  const controller = new AbortController();
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async () => {
+    calls++;
+    controller.abort();
+    throw controller.signal.reason;
+  } });
+  const input = { session_id: 'test', keys: ['Enter'] };
+  await assert.rejects(terminal.sendKeys(input, { signal: AbortSignal.abort() }), error => errorCode(error, true) === 130);
+  assert.equal(calls, 0);
+  await assert.rejects(terminal.sendKeys(input, { signal: controller.signal }), error => errorCode(error, true) === 4);
+  assert.equal(calls, 1);
+  assert.equal(errorCode(new Error('failed'), false), 1);
+});
+
+test('pane reads overlap within a fixed limit and preserve tab order', async () => {
+  let running = 0, peak = 0;
+  const tabs = Array.from({ length: 9 }, (_, tab_id) => ({ tab_id, window_id: 1 }));
+  const terminal = createTerminal(active, { inspect: async () => active, execute: async (_, args) => {
+    if (args[1] === 'list-windows') return { stdout: '{"windows":[{"window_id":1}]}' };
+    if (args[1] === 'list-tabs') return { stdout: JSON.stringify({ tabs }) };
+    assert.equal(args[1], 'list-panes');
+    const index = Number(args.at(-1));
+    peak = Math.max(peak, ++running);
+    await new Promise(resolve => setTimeout(resolve, 10 - index));
+    running--;
+    return { stdout: JSON.stringify({ panes: [{ session_id: String(index) }] }) };
+  } });
+  const { windows } = await terminal.listTerminals({ details: false });
+  assert.equal(peak, 4);
+  assert.deepEqual(windows[0].tabs.map(t => t.panes[0].session_id), tabs.map(t => String(t.tab_id)));
+});
+
+test('process tree skips older children, inaccessible processes and PIDs reused after snapshot', () => {
+  const entries = [0, 1, 2, 1, 1, 1, 9].map((parent, i) => ({ pid: i + 1, parent, name: String(i + 1) }));
+  const started = pid => [null, 2n, 3n, 4n, 1n, null, 10n, 5n][pid];
+  const snapshot = { entries, cutoff: 9n };
+  assert.deepEqual(processTree(1, snapshot, started), { name: '1', incomplete: true,
+    children: [{ pid: 2, name: '2', children: [{ pid: 3, name: '3' }] }] });
+  assert.deepEqual(processTree(8, snapshot, started), { incomplete: true });
+  assert.deepEqual(processTree(6, snapshot, started), { incomplete: true });
 });

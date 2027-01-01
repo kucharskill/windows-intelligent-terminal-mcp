@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeKeys } from './keys.js';
-import { inspectSystem, consoleOwners, listNativeWindows, isWindowPresent, changeWindowState, closeNativeWindow, launchTerminalWindow } from './windows.js';
+import { inspectSystem, processTree, consoleOwners, listNativeWindows, isWindowPresent, changeWindowState, closeNativeWindow, launchTerminalWindow } from './windows.js';
 import { hasEmptyTabStrip, captureTab } from './capture.js';
 export { inspectSystem } from './windows.js';
+
+export class LayoutChanged extends Error {}
 
 const run = promisify(execFile);
 const releaseClsid = '{A2E4F6B8-1C3D-4E5F-A6B7-C8D9E0F1A2B3}';
@@ -16,8 +17,8 @@ const isTerminalPane = pane => pane.is_agent_pane !== true;
 const compact = fields => Object.fromEntries(Object.entries(fields)
   .filter(([, value]) => value != null && value !== '' && value !== false));
 
-function paneSummary({ session_id, title, cwd, is_active, size, shell, shell_version }) {
-  return compact({ session_id, title, cwd, is_active, shell, shell_version,
+function paneSummary({ session_id, pid, title, cwd, is_active, size, shell, shell_version }) {
+  return compact({ session_id, pid: Number.isInteger(pid) && pid > 0 ? pid : undefined, title, cwd, is_active, shell, shell_version,
     size: size?.columns > 0 && size.rows > 0 ? `${size.columns}x${size.rows}` : undefined });
 }
 
@@ -27,8 +28,8 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   const mode = initialSystem.elevated ? 'admin' : 'user';
   const shutdown = new AbortController();
   const timeoutMs = 15000;
-  async function inspect(signal) {
-    return inspectOS(signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal);
+  async function inspect(signal, includeTree = false) {
+    return inspectOS(signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal, includeTree);
   }
   function availability(system) {
     if (!system.installation) throw new Error('Nie zainstalowano Microsoft Intelligent Terminal.');
@@ -42,8 +43,9 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     const state = availability(system);
     if (!state.active) {
       const detail = state.unknown ? 'Nie można ustalić dostępności części procesów.' : 'Brak działającego terminala na tym poziomie uprawnień.';
-      throw new Error(`${detail} Tryb MCP: ${mode}. Uruchom Intelligent Terminal w tym trybie.`);
+      throw new Error(`${detail} Tryb: ${mode}. Uruchom Intelligent Terminal w tym trybie.`);
     }
+    if (signal?.aborted || shutdown.signal.aborted) throw new Error('Operacja anulowana.');
     try {
       const { stdout } = await execute(system.installation.wtcli, ['--json', ...args], {
         encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024,
@@ -55,6 +57,13 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       return result;
     } catch (error) {
       const uncertain = mutation ? ' Nie ponawiaj automatycznie operacji: mogła już zostać wykonana.' : '';
+      if (mutation && args[0] === 'send-keys' && (error.name === 'AbortError' || error.killed ||
+          error.code === 'ETIMEDOUT' || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || error instanceof SyntaxError)) {
+        const reason = error.name === 'AbortError' ? 'Operacja anulowana.' :
+          error.killed || error.code === 'ETIMEDOUT' ? 'Przekroczono limit czasu.' : 'Brak poprawnego potwierdzenia.';
+        throw Object.assign(new Error(reason + uncertain + ' Sprawdź panel przez it read.', { cause: error }),
+          { code: 'IT_SEND_UNCERTAIN' });
+      }
       if (error.name === 'AbortError') throw new Error(`Operacja anulowana.${uncertain}`);
       if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error(`Odpowiedź CLI przekroczyła limit 8 MiB.${uncertain}`, { cause: error });
       if (error.killed || error.code === 'ETIMEDOUT') throw new Error(`Przekroczono limit ${timeoutMs / 1000} s.${uncertain}`);
@@ -65,8 +74,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     const system = options?.system ?? await inspect(options?.signal);
     const state = availability(system);
     const needs_uac = mode === 'user' && system.processes.some(p => p.identified && p.elevated === true);
-    const connection = { mode, ...(needs_uac ? { needs_uac, admin_launcher: { command: process.execPath,
-      args: [fileURLToPath(new URL('./index.js', import.meta.url)), '--admin'] } } : {}) };
+    const connection = needs_uac ? { mode, needs_uac } : { mode };
     if (!state.active && !state.unknown) return { ...connection, windows: [] };
     const result = await cli(['list-windows'], options);
     if (!Array.isArray(result.windows)) throw new Error('Niepoprawna lista okien z wtcli.');
@@ -91,7 +99,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     try { await access(system.installation.wtcli); report.cli_available = true; }
     catch { report.notes.push('Brak wtcli.exe w pakiecie.'); return report; }
     report.needs_uac = mode === 'user' && system.processes.some(p => p.identified && p.elevated === true);
-    if (report.needs_uac) report.notes.push('Wykryto terminal administratora. Aby go obsłużyć, uruchom osobne połączenie MCP przez node src/index.js --admin i zatwierdź UAC.');
+    if (report.needs_uac) report.notes.push('Wykryto terminal administratora. Aby go obsłużyć, użyj it --admin i zatwierdź UAC.');
     if (!availability(system).active) { report.notes.push('Brak potwierdzonej instancji w tym trybie. Diagnostyka jej nie uruchamia.'); return report; }
     try {
       const info = await cli(['info'], options);
@@ -129,7 +137,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       await delay(200);
     }
     return { mode, started: true, pid: launched.pid, pending: true, windows: [],
-      note: 'The launch was submitted, but no new API window was confirmed. Check list_terminals or doctor before retrying.',
+      note: 'The launch was submitted, but no new API window was confirmed. Check it list or doctor before retrying.',
       ...(lastError ? { error: lastError } : {}) };
   }
   async function readPane({ session_id, max_lines = 200, last_prompt = false }, options) {
@@ -151,16 +159,16 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     const content = buffer.content.split('\n').slice(-max_lines).join('\n').replace(/^\n+/, '');
     return { ...buffer, content, line_count: max_lines, truncated: true, buffer_line_count };
   }
-  async function readAfter(sent, { session_id, read_after_ms }, options) {
+  async function readAfter(sent, { session_id, read_after_ms, max_lines }, options) {
     if (read_after_ms === undefined || sent.ok === false) return sent;
     try {
       if (read_after_ms > 0) {
         const signal = options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal;
         await delay(read_after_ms, undefined, { signal });
       }
-      return { ...sent, output: await readPane({ session_id }, options) };
+      return { ...sent, output: await readPane({ session_id, max_lines }, options) };
     } catch (error) {
-      return { ...sent, output_error: error.message };
+      return { ...sent, sent: true, output_error: error.message };
     }
   }
   // Probe all relevant consoles in one short-lived process. Never reuse a mapping across calls.
@@ -182,12 +190,12 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
   async function resolveWindow(window_id, options, candidates) {
     const panes = candidates ?? (await listPanes({ window_id }, options)).panes;
     const match = (await resolveWindows(panes, options)).get(window_id);
-    if (!match) throw new Error('Cannot identify this window from its live panes. Refresh list_terminals.');
+    if (!match) throw new Error('Cannot identify this window from its live panes. Refresh it list.');
     // The pane could have moved to another window while we queried its console.
     const { pane, window } = match;
     const current = await listPanes({ window_id, tab_id: pane.tab_id }, options);
     if (!current.panes.some(p => p.session_id === pane.session_id && p.pid === pane.pid && p.window_id === window_id)) {
-      throw new Error('The pane moved or exited. Refresh list_terminals.');
+      throw new Error('The pane moved or exited. Refresh it list.');
     }
     return window;
   }
@@ -211,21 +219,50 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     return result;
   }
 
-  async function listTerminals({ depth = 'panes', window_id, tab_id }, options) {
+  async function listTerminals({ depth = 'panes', window_id, tab_id, details = true }, options) {
     const { windows, ...connection } = await listWindows(options);
     const result = { ...connection, windows: [] };
     const sources = [];
+    // Window zero selects all windows. One tab index can be queried across them.
+    const batch = windows.length > 1 && window_id === undefined && depth !== 'windows';
+    const allTabs = batch ? (await listTabs({ window_id: 0 }, options)).tabs : null;
+    async function readGroups(tabs, host) {
+      const groups = new Map();
+      const indices = new Set(tabs.map(t => t.tab_id).filter(id => tab_id === undefined || id === tab_id));
+      const pending = indices.values();
+      let failure;
+      // Drain in-flight reads before a layout retry starts another scan.
+      async function worker() {
+        for (const index of pending) {
+          if (failure) return;
+          try {
+            const result = host === undefined
+              ? await cli(['list-panes', '-t', String(index)], options)
+              : await listPanes({ window_id: host, tab_id: index }, options);
+            groups.set(index, result.panes);
+          } catch (error) { failure ??= error; }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, indices.size) }, worker));
+      if (failure) throw failure;
+      return groups;
+    }
+    const shared = batch && depth === 'panes' ? await readGroups(allTabs) : null;
     for (const window of windows) {
       if (window_id !== undefined && window.window_id !== window_id) continue;
       const item = compact({ window_id: window.window_id, title: window.title, is_focused: window.is_focused });
       if (depth !== 'windows') {
         item.tabs = [];
-        const { tabs } = await listTabs(window, options);
+        const tabs = batch ? allTabs.filter(t => t.window_id === window.window_id) : (await listTabs(window, options)).tabs;
+        if (window.tab_count != null && window.tab_count !== tabs.length) throw new LayoutChanged('Window layout changed. Refresh it list.');
+        const groups = depth === 'panes' ? shared ?? await readGroups(tabs, window.window_id) : null;
         for (const tab of tabs) {
           if (tab_id !== undefined && tab.tab_id !== tab_id) continue;
           const entry = compact({ tab_id: tab.tab_id, title: tab.title, is_active: tab.is_active });
           if (depth === 'panes') {
-            const { panes } = await listPanes({ window_id: window.window_id, tab_id: tab.tab_id }, options);
+            const group = groups.get(tab.tab_id);
+            const panes = batch ? group.filter(p => p.window_id === window.window_id) : group;
+            if (tab.pane_count != null && panes.length < tab.pane_count) throw new LayoutChanged('Incomplete pane list. Refresh it list.');
             sources.push(...panes);
             entry.panes = panes.filter(isTerminalPane).map(paneSummary);
           }
@@ -235,7 +272,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
       }
       result.windows.push(item);
     }
-    return addWindowDetails(result, depth === 'panes' ? sources : null, options);
+    return details ? addWindowDetails(result, depth === 'panes' ? sources : null, options) : result;
   }
 
   async function lastPaneWindow(session_id, options) {
@@ -294,6 +331,11 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
 
   const api = {
     mode, close: () => shutdown.abort(), doctor, startWindow, listTerminals,
+    windowInfo: async ({ window_id, candidates }, options) => {
+      const window = await resolveWindow(window_id, options, candidates);
+      return { pid: window.pid, state: window.minimized ? 'minimized' : window.maximized ? 'maximized' : 'normal',
+        foreground: !!window.foreground };
+    },
     closeWindow: async ({ window_id }, options) => {
       const target = await resolveWindow(window_id, options);
       return { mode, window_id, ...await closeHost(options.system, target, options.signal) };
@@ -311,11 +353,15 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     listProfiles: async (_, options) => ({ mode, ...await cli(['list-profiles'], options) }),
     activePane: async (_, options) => {
       const pane = await cli(['active-pane'], options);
-      if (!isTerminalPane(pane) || !pane.session_id) throw new Error('No active terminal pane. Check list_terminals.');
+      if (!isTerminalPane(pane) || !pane.session_id) throw new Error('No active terminal pane. Check it list.');
       return { mode, window_id: pane.window_id, tab_id: pane.tab_id, ...paneSummary(pane) };
     },
     readPane,
-    paneStatus: async ({ session_id }, options) => cli(['pane-status', '-t', session_id], options),
+    paneStatus: async ({ session_id, tree }, options) => {
+      const status = await cli(['pane-status', '-t', session_id], options);
+      if (tree) status.tree = status.state === 'running' ? processTree(status.pid, options.system.snapshot) : { incomplete: true };
+      return status;
+    },
     sendText: async (values, options) => {
       const { session_id, text, enter = false } = values;
       const sent = text || enter
@@ -340,7 +386,7 @@ export function createTerminal(initialSystem, { inspect: inspectOS = inspectSyst
     if (typeof method === 'function' && name !== 'close') {
       api[name] = (values = {}, options = {}) => {
         const signal = options.signal ? AbortSignal.any([options.signal, shutdown.signal]) : shutdown.signal;
-        const invoke = async () => method(values, { ...options, signal, system: await inspect(signal) });
+        const invoke = async () => method(values, { ...options, signal, system: await inspect(signal, name === 'paneStatus' && values.tree) });
         if (!mutating.has(name)) return invoke();
         const operation = mutations.then(invoke);
         mutations = operation.catch(() => {});

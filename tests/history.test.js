@@ -130,3 +130,98 @@ test('screenshot history uses the selected terminal IDs and omits native handles
     assert(!('native_id' in entry));
   } finally { history.close(); }
 });
+
+test('glob patterns treat SQL wildcards as literals and accept Windows paths', t => {
+  const h = openHistory('user', fixture(t));
+  try {
+    h.record('send_text', { text: 'a_b 100%' }, new Date().toISOString(), {}, null, 'E:\\Dev\\alpha');
+    assert.equal(h.list({ cwd: '*DEV*', text: 'a_? *%' }).entries.length, 1);
+    assert.equal(h.list({ text: 'a__*' }).entries.length, 0);
+  } finally { h.close(); }
+});
+
+test('snapshots survive CLI restarts and are scoped by reader, mode, range and session', t => {
+  const options = fixture(t);
+  const old = 'hello'.repeat(100);
+  const args = { reader: 'alice', session_id: 'p' };
+  const first = openHistory('user', options);
+  assert.equal(first.diff(args, { content: old }).output_mode, 'snapshot');
+  first.close();
+  const second = openHistory('user', options);
+  const admin = openHistory('admin', options);
+  try {
+    assert.equal(second.diff({ session_id: 'p' }, { content: 'other' }).output_mode, undefined);
+    assert.equal(second.diff(args, { content: old }).output_mode, 'unchanged');
+    for (const change of [{ reader: 'bob' }, { session_id: 'q' }]) {
+      assert.equal(second.diff({ ...args, ...change }, { content: old }).output_mode, 'snapshot');
+    }
+    assert.equal(admin.diff(args, { content: old }).output_mode, 'snapshot');
+    assert.equal(second.diff(args, { content: old + '\nnew' }).output_mode, 'append');
+    assert.equal(second.diff({ ...args, full: true }, { content: old }).output_mode, 'snapshot');
+    assert.equal(second.diff({ ...args, max_lines: 20 }, { content: old }).output_mode, 'snapshot');
+  } finally { second.close(); admin.close(); }
+});
+
+test('CLI read and send share one diff baseline and persist complete per-call snapshots', async t => {
+  const { operate } = await import('../src/operations.js');
+  const { buildCli } = await import('../src/cli.js');
+  const options = fixture(t);
+  const session_id = 'abcdef00-0000-4000-8000-000000000001';
+  const content = 'data '.repeat(50);
+  const terminal = {
+    async listTerminals(_, { observe }) {
+      const panes = [{ session_id, window_id: 1, tab_id: 0 }];
+      const tabs = [{ window_id: 1, tab_id: 0, title: 'Logs', panes }];
+      const windows = [{ window_id: 1, title: 'Test', tabs }];
+      observe('list-windows', { windows });
+      observe('list-tabs', { tabs });
+      observe('list-panes', { panes });
+      return { mode: 'user', windows };
+    },
+    async readPane() { return { content }; },
+    async sendText(args) {
+      assert.equal(args.session_id, session_id);
+      assert.equal(args.enter, true);
+      return { ok: true, output: { content: content + '\nnew' } };
+    },
+  };
+  async function run(cwd, ...argv) {
+    const history = openHistory('user', options);
+    let response;
+    const cli = buildCli((name, args) => operate(terminal, history, name, args, { cwd }), {
+      write: data => { response = JSON.parse(data); },
+    });
+    try { await cli.parseAsync(['--json', ...argv], { from: 'user' }); }
+    finally { history.close(); }
+    return response;
+  }
+  const opts = ['--diff-mode-id=example'];
+  assert.equal((await run('E:/one', 'read', 'p:abcdef', ...opts)).output_mode, 'snapshot');
+  assert.equal((await run('E:/two', 'read', 'p:abcdef')).output_mode, undefined);
+  const sent = await run('E:/one', 'send', 'p:abcdef', 'echo new', '--enter', '--wait', '0', ...opts);
+  assert.equal(sent.output.output_mode, 'append');
+  const filter = await run('E:/one', 'history', '--cwd', '*one', '--command', 'send', '--output', '--title', 'log?');
+  assert.equal(filter.entries.length, 1);
+  assert.equal(filter.entries[0].output, content + '\nnew');
+  assert.equal((await run('E:/two', 'history')).entries.length, 3);
+});
+
+test('a failed snapshot write exposes a detectable mismatch on the next change', t => {
+  const options = fixture(t);
+  const h = openHistory('user', options);
+  const db = new DatabaseSync(options.path);
+  try {
+    const request = { session_id: 'q', reader: 'example' };
+    const text = 'base'.repeat(100);
+    const first = h.diff(request, { content: text });
+    db.exec("CREATE TRIGGER reject_write BEFORE INSERT ON snapshots BEGIN SELECT RAISE(FAIL, 'test'); END");
+    const failed = h.diff(request, { content: 'other' });
+    assert.equal(failed.base_saved, false);
+    assert.equal(failed.output_mode, 'snapshot');
+    db.exec('DROP TRIGGER reject_write');
+    const next = h.diff(request, { content: text + '\nnew' });
+    assert.equal(next.base_id, first.snapshot_id);
+    assert.notEqual(next.base_id, failed.snapshot_id);
+    assert.equal(next.snapshot_id, h.diff(request, { content: text + '\nnew' }).base_id);
+  } finally { db.close(); h.close(); }
+});

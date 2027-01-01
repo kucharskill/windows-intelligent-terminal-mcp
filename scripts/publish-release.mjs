@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 if (process.env.RELEASE_TAG !== `v${pkg.version}`) throw new Error('Release tag must match package.json.');
-if (process.env.GITHUB_REPOSITORY !== 'kucharskill/windows-intelligent-terminal-mcp' ||
-    pkg.repository.url !== 'https://github.com/kucharskill/windows-intelligent-terminal-mcp.git') {
+if (process.env.GITHUB_REPOSITORY !== 'kucharskill/windows-intelligent-terminal-cli' ||
+    pkg.repository.url !== 'https://github.com/kucharskill/windows-intelligent-terminal-cli.git') {
   throw new Error('Publishing repository mismatch.');
 }
 const archive = process.env.PACKAGE_ARCHIVE;

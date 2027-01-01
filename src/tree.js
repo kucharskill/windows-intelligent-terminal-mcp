@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto';
+
+export function canonical(value) {
+  const match = /^(?:\{([\da-f-]+)\}|([\da-f-]+))$/i.exec(value ?? '');
+  const id = (match?.[1] ?? match?.[2])?.toLowerCase();
+  if (id && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) return id;
+}
+
+function digest(children) {
+  if (!children.length) return null;
+  return createHash('sha256').update(children.map(c => c.hash).sort().join(',')).digest('hex');
+}
+
+function assignIds(nodes, type) {
+  const sorted = nodes.filter(n => n.hash).sort((a, b) => a.hash.localeCompare(b.hash));
+  for (const [i, node] of sorted.entries()) {
+    const neighbors = [sorted[i - 1], sorted[i + 1]];
+    let length = 6;
+    while (neighbors.some(other => other?.hash.startsWith(node.hash.slice(0, length)))) {
+      if (++length > node.hash.length) throw new Error('Duplicate session or layout. Refresh it list.');
+    }
+    node.id = type + ':' + node.hash.slice(0, length);
+  }
+}
+
+export function tree(snapshot) {
+  const panes = [], tabs = [], windows = [];
+  for (const { window_id, tabs: cards, ...fields } of snapshot.windows) {
+    const w = { window_id, fields, children: [] };
+    windows.push(w);
+    for (const { tab_id, panes: sessions, ...info } of cards) {
+      const t = { parent: w, window_id, tab_id, fields: info, children: [] };
+      for (const { session_id, ...meta } of sessions) {
+        const uuid = canonical(session_id);
+        if (!uuid) throw new Error('Invalid session UUID.');
+        const p = { parent: t, window_id, tab_id, session_id, fields: meta, hash: uuid.replaceAll('-', '') };
+        panes.push(p);
+        t.children.push(p);
+      }
+      t.hash = digest(t.children);
+      if (t.hash) {
+        tabs.push(t);
+        w.children.push(t);
+      }
+    }
+    w.hash = digest(w.children);
+  }
+  assignIds(panes, 'p');
+  assignIds(tabs, 't');
+  assignIds(windows, 'w');
+  for (const n of [...windows, ...tabs, ...panes]) n.path = n.parent ? n.parent.path + '/' + n.id : n.id;
+  function find(target) {
+    const uuid = canonical(target);
+    const node = uuid ? panes.find(p => canonical(p.session_id) === uuid)
+      : [...windows, ...tabs, ...panes].find(n => n.id && (n.id === target || n.path === target));
+    if (!target || !node) throw new Error('Target missing or changed. Refresh it list.');
+    return node;
+  }
+  function view(kind, target, verbose) {
+    const root = target ? find(target) : null;
+    const inside = n => !root || n === root || n.parent === root || n.parent?.parent === root;
+    const describe = n => ({ id: n.id ?? null, ...n.fields, ...(verbose && n.session_id ? { session_id: n.session_id } : {}) });
+    const data = { mode: snapshot.mode, ...(snapshot.needs_uac && { needs_uac: true }) };
+    if (kind === 'list') {
+      function nested(n) {
+        if (!n.children) return describe(n);
+        return { ...describe(n), [n.parent ? 'panes' : 'tabs']: n.children.map(nested) };
+      }
+      return { ...data, items: (root ? [root] : windows).map(nested) };
+    }
+    const items = { windows, tabs, panes }[kind].filter(inside).map(n => ({
+      ...describe(n), ...(n.parent && { path: n.path }),
+    }));
+    return { ...data, [kind]: items };
+  }
+  return { windows, tabs, panes, find, view };
+}

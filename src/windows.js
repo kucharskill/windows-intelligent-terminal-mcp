@@ -136,29 +136,92 @@ export function processInfo(pid) {
   } finally { if (token) closeHandle(token); closeHandle(handle); }
 }
 
-export function inspectSystem(signal) {
-  signal?.throwIfAborted();
-  const candidates = [];
+function visitProcesses(visit) {
   const handle = snapshot(2, 0); // TH32CS_SNAPPROCESS, includes names even if token access is denied.
   if (!handle || handle === invalidHandle) throw new Error(`Nie można odczytać procesów Windows: ${lastError()}.`);
   try {
     const entry = { size: koffi.sizeof(Entry) };
     if (firstProcess(handle, entry)) {
       do {
-        if (entry.name.toLowerCase() !== 'windowsterminal.exe') continue;
-        const info = processInfo(entry.pid);
-        candidates.push({ pid: entry.pid, ...info });
+        visit(entry);
       } while (nextProcess(handle, entry));
       const error = lastError();
       if (error !== 18) throw new Error(`Niepełny odczyt procesów Windows: ${error}.`); // ERROR_NO_MORE_FILES
     } else if (lastError() !== 18) throw new Error(`Nie można odczytać procesów Windows: ${lastError()}.`);
   } finally { closeHandle(handle); }
+}
+
+export function fromWindowsPowerShell(pid = process.pid, visit = visitProcesses) {
+  const processes = new Map();
+  try {
+    visit(({ pid, name, parent }) => processes.set(pid, { name: name.toLowerCase(), parent }));
+  } catch { return false; }
+  while (pid && processes.has(pid)) {
+    const { name, parent } = processes.get(pid);
+    if (name === 'powershell.exe') return true;
+    if (name === 'pwsh.exe') return false;
+    processes.delete(pid);
+    pid = parent;
+  }
+  return false;
+}
+
+const processTimes = kernel.func('bool __stdcall GetProcessTimes(void *handle, void *created, void *exited, void *kernel, void *user)');
+const systemTime = kernel.func('void __stdcall GetSystemTimePreciseAsFileTime(void *time)');
+
+function creationTime(pid) {
+  const handle = openProcess(0x1000, false, pid);
+  if (!handle) return null;
+  try {
+    const times = Buffer.alloc(32);
+    if (!processTimes(handle, times, times.subarray(8), times.subarray(16), times.subarray(24))) return null;
+    return times.readBigUInt64LE();
+  } finally { closeHandle(handle); }
+}
+
+export function processTree(pid, { entries, cutoff }, started = creationTime) {
+  const children = new Map();
+  for (const entry of entries) {
+    if (!children.has(entry.parent)) children.set(entry.parent, []);
+    children.get(entry.parent).push(entry);
+  }
+  const seen = new Set();
+  function node(entry, parentStart) {
+    if (!entry || !entry.pid || seen.has(entry.pid)) return;
+    seen.add(entry.pid);
+    const start = started(entry.pid);
+    // Reject recycled PIDs and processes created after the snapshot began.
+    if (start == null || start > cutoff || start < parentStart) return;
+    const result = { name: entry.name };
+    for (const child of children.get(entry.pid) ?? []) {
+      const branch = node(child, start);
+      if (branch) (result.children ??= []).push({ pid: child.pid, ...branch });
+      else result.incomplete = true;
+    }
+    return result;
+  }
+  return node(entries.find(entry => entry.pid === pid), 0n) ?? { incomplete: true };
+}
+
+export function inspectSystem(signal, includeTree = false) {
+  signal?.throwIfAborted();
+  const candidates = [];
+  let snapshot;
+  if (includeTree) {
+    const time = Buffer.alloc(8);
+    systemTime(time);
+    snapshot = { cutoff: time.readBigUInt64LE(), entries: [] };
+  }
+  visitProcesses(({ name, pid, parent }) => {
+    snapshot?.entries.push({ name, pid, parent });
+    if (name.toLowerCase() === 'windowsterminal.exe') candidates.push({ pid, ...processInfo(pid) });
+  });
   const installation = getITExecutable(candidates);
   const processes = candidates.map(info => ({ ...info, identified: Boolean(installation && info.path &&
     win32.dirname(info.path).toLowerCase() === installation.path.toLowerCase()) }))
     .filter(info => info.identified || !info.path);
   signal?.throwIfAborted();
-  return { installation, elevated: processInfo(process.pid).elevated, processes };
+  return { installation, elevated: processInfo(process.pid).elevated, processes, snapshot };
 }
 
 const Rect = koffi.struct('TerminalMcpRect', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' });
@@ -209,10 +272,12 @@ export async function consoleOwners(panes, signal) {
   signal?.throwIfAborted();
   const script = join(import.meta.dirname, 'console-owner.js');
   const stdout = await new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, [script, ...pids.map(String)], { windowsHide: true, timeout: 5000 },
+    const child = execFile(process.execPath, [script, ...pids.map(String)], {
+      windowsHide: true, timeout: 5000, env: { ...process.env, NODE_OPTIONS: '' },
+    },
       (error, output) => {
         signal?.removeEventListener('abort', stop);
-        if (error) reject(new Error('Cannot identify the terminal window. Refresh list_terminals.'));
+        if (error) reject(new Error('Cannot identify the terminal window. Refresh it list.'));
         else resolve(output);
       });
     const stop = () => child.kill();
@@ -231,7 +296,7 @@ export function isWindowPresent(native_id, pid) {
 export async function closeNativeWindow(system, { native_id, pid }, signal) {
   signal?.throwIfAborted();
   const target = listNativeWindows(system).find(window => window.native_id === native_id && window.pid === pid);
-  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Sprawdź list_terminals.');
+  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Sprawdź it list.');
   const handle = BigInt(native_id);
   if (!postMessage(handle, 0x10, 0, 0)) throw new Error(`Nie można wysłać żądania zamknięcia okna: ${lastError()}.`);
   const end = Date.now() + 2000;
@@ -251,7 +316,7 @@ export async function changeWindowState(system, { native_id, pid, state, foregro
   const commands = { restore: 9, maximize: 3, minimize: 6 };
   if (!Object.hasOwn(commands, state)) throw new Error('Wybierz restore, maximize albo minimize.');
   const target = listNativeWindows(system).find(window => window.native_id === native_id && window.pid === pid);
-  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Sprawdź list_terminals.');
+  if (!target) throw new Error('Okno nie istnieje lub nie należy do Intelligent Terminal na tym poziomie uprawnień. Sprawdź it list.');
   const handle = BigInt(native_id);
   if (!showWindow(handle, commands[state])) throw new Error(`Nie można zmienić stanu okna: ${lastError()}.`);
   const end = Date.now() + 2000;
@@ -266,7 +331,7 @@ export async function changeWindowState(system, { native_id, pid, state, foregro
     }
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  throw new Error('Windows nie potwierdził zmiany stanu okna w ciągu 2 s. Sprawdź list_terminals przed ponowieniem.');
+  throw new Error('Windows nie potwierdził zmiany stanu okna w ciągu 2 s. Sprawdź it list przed ponowieniem.');
 }
 
 const ExecuteInfo = koffi.struct('TerminalMcpExecuteInfo', { cbSize: 'uint32_t', fMask: 'uint32_t', hwnd: 'void *', lpVerb: 'str16', lpFile: 'str16',
@@ -286,11 +351,17 @@ export async function launchTerminalWindow(executable) {
   finally { if (info.hProcess) closeHandle(info.hProcess); }
 }
 
-export async function launchElevatedNode(script, pipe, token, operation) {
-  // Paths and IDs are internal arguments. Windows paths cannot contain quotes.
-  if ([script, pipe].some(value => /["\0\r\n]/.test(value)) || !/^[0-9a-f]{64}$/.test(token) || !['serve', 'list', 'doctor'].includes(operation)) throw new Error('Niepoprawne argumenty UAC.');
+const getSession = kernel.func('bool __stdcall ProcessIdToSessionId(uint32_t pid, _Out_ uint32_t *session)');
+export function logonSession() {
+  const id = [0];
+  if (!getSession(process.pid, id)) throw new Error('Cannot determine Windows session.');
+  return id[0];
+}
+
+export async function launchElevatedNode(script, token) {
+  if (/["\0\r\n]/.test(script) || !/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid launcher parameters.');
   const info = { cbSize: koffi.sizeof(ExecuteInfo), fMask: 0x40 | 0x100 | 0x400 | 0x8000,
-    lpVerb: 'runas', lpFile: process.execPath, lpParameters: `"${script}" --elevated-pipe "${pipe}" --token ${token} --operation ${operation}`, nShow: 0 };
+    lpVerb: 'runas', lpFile: process.execPath, lpParameters: `"${script}" ${token}`, nShow: 0 };
   const succeeded = await promisify(executeElevated.async)(info);
   if (!succeeded || !info.hProcess) throw new Error('UAC nie zostało zatwierdzone lub uruchomienie procesu administratora nie powiodło się.');
   let handle = info.hProcess;
