@@ -80,8 +80,15 @@ export function buildCli(invoke, { input = stdin, signal, write = text => proces
     if (warning && result.ok !== false) result.warning = warning;
     write(await formatResult(result, app.opts().json));
   }
-  for (const [name, depth] of [['list', 'panes'], ['windows', 'windows'], ['tabs', 'tabs'], ['panes', 'panes']]) {
-    app.command(name).description(name === 'list' ? 'Show the window, tab and pane tree' : 'List terminal ' + depth)
+  const views = {
+    list: 'Show the window, tab and pane tree',
+    windows: 'Show active titles, pane directory and counts per window. Add --verbose for window names.',
+    tabs: 'List terminal tabs',
+    panes: 'List terminal panes',
+  };
+  for (const [name, description] of Object.entries(views)) {
+    const depth = name === 'list' ? 'panes' : name;
+    app.command(name).description(description)
       .argument('[target]', 'Optional w:, t: or p: ID or path')
       .action(target => call('listTerminals', { depth, kind: name, target }));
   }

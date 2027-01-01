@@ -68,7 +68,25 @@ export function tree(snapshot) {
       }
       return { ...data, items: (root ? [root] : windows).map(nested) };
     }
-    const items = { windows, tabs, panes }[kind].filter(inside).map(n => ({
+    if (kind === 'windows') {
+      const summaries = windows.filter(inside).map(w => {
+        const { title, ...fields } = w.fields;
+        const tab = w.children.find(t => t.fields.is_active);
+        const pane = tab?.children.find(p => p.fields.is_active)?.fields;
+        const tabTitle = tab?.fields.title;
+        return {
+          id: w.id ?? null, ...fields,
+          ...(verbose && title && { title }),
+          ...(tabTitle && { active_tab_title: tabTitle }),
+          ...(pane?.title && pane.title !== tabTitle && { active_pane_title: pane.title }),
+          ...(pane?.cwd && { active_pane_cwd: pane.cwd }),
+          tabs: w.children.length,
+          panes: w.children.reduce((count, t) => count + t.children.length, 0),
+        };
+      });
+      return { ...data, windows: summaries };
+    }
+    const items = { tabs, panes }[kind].filter(inside).map(n => ({
       ...describe(n), ...(n.parent && { path: n.path }),
     }));
     return { ...data, [kind]: items };

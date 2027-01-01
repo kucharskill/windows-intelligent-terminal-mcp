@@ -23,6 +23,36 @@ test('short IDs account for all peers before filtering and ignore order', () => 
   assert.equal(tree(layout([])).windows[0].id, undefined);
 });
 
+test('windows summarizes only the active tab and pane but counts all visible panes', () => {
+  const data = layout([a], [b, c]);
+  const w = data.windows[0];
+  w.is_focused = true;
+  Object.assign(w.tabs[0].panes[0], { is_active: true, cwd: 'wrong' });
+  Object.assign(w.tabs[1], { is_active: true, title: 'Build' });
+  Object.assign(w.tabs[1].panes[1], { is_active: true, title: 'Logs', cwd: 'project' });
+  const x = tree(data);
+  const id = x.windows[0].id;
+  const expected = { id, is_focused: true, active_tab_title: 'Build', active_pane_title: 'Logs',
+    active_pane_cwd: 'project', tabs: 2, panes: 3 };
+  assert.deepEqual(x.view('windows').windows, [expected]);
+  assert.deepEqual(x.view('windows', id, true).windows, [{ ...expected, title: 'Dev' }]);
+  assert.equal(x.view('list').items[0].title, 'Dev');
+});
+
+test('windows omits duplicate titles and never guesses missing active fields', () => {
+  const data = layout([a]);
+  const tab = data.windows[0].tabs[0];
+  Object.assign(tab.panes[0], { is_active: true, title: 'Shell', cwd: 'project' });
+  const summary = () => tree(data).view('windows').windows[0];
+  const counts = { id: summary().id, tabs: 1, panes: 1 };
+  assert.deepEqual(summary(), counts);
+  Object.assign(tab, { is_active: true, title: 'Shell' });
+  assert.deepEqual(summary(), { ...counts, active_tab_title: 'Shell', active_pane_cwd: 'project' });
+  tab.panes[0].is_active = false;
+  assert.deepEqual(summary(), { ...counts, active_tab_title: 'Shell' });
+  assert.deepEqual(tree(layout([])).view('windows').windows, [{ id: null, tabs: 0, panes: 0 }]);
+});
+
 test('a changing layout aborts close before any mutation', async () => {
   let index = 0;
   const terminal = { listTerminals: async () => index++ ? layout([a, b]) : layout([a]) };
