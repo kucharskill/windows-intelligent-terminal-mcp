@@ -83,7 +83,7 @@ export function buildCli(invoke, { input = stdin, signal, write = text => proces
   const views = {
     list: 'Show the window, tab and pane tree',
     windows: 'Show active titles, pane directory and counts per window. Add --verbose for window names.',
-    tabs: 'List terminal tabs',
+    tabs: 'Group tabs by window and show the pane count for each tab',
     panes: 'List terminal panes',
   };
   for (const [name, description] of Object.entries(views)) {

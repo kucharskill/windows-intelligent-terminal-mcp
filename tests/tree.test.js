@@ -53,6 +53,27 @@ test('windows omits duplicate titles and never guesses missing active fields', (
   assert.deepEqual(tree(layout([])).view('windows').windows, [{ id: null, tabs: 0, panes: 0 }]);
 });
 
+test('tabs groups compact summaries by window and preserves filtered IDs and order', () => {
+  const data = layout([a, b], [c]);
+  const [first, second] = data.windows[0].tabs;
+  Object.assign(first, { title: 'Build', is_active: true });
+  Object.assign(first.panes[0], { cwd: 'project', is_active: true });
+  second.title = 'Logs';
+  data.windows.push({ window_id: 2, tabs: [{ tab_id: 0, panes: [{ session_id: a.replace('abcdef', 'defabc') }] }] });
+  const x = tree(data);
+  const [w1, w2] = x.windows;
+  const [t1, t2, t3] = x.tabs;
+  const build = { id: t1.id, title: 'Build', panes: 2, is_active: true };
+  const logs = { id: t2.id, title: 'Logs', panes: 1 };
+  const group = { id: w1.id, tabs: [build, logs] };
+  assert.deepEqual(x.view('tabs'), { mode: 'user', windows: [group, { id: w2.id, tabs: [{ id: t3.id, panes: 1 }] }] });
+  assert.deepEqual(x.view('tabs', w1.id, true).windows, [group]);
+  for (const target of [t2.id, t2.path]) {
+    assert.deepEqual(x.view('tabs', target).windows, [{ id: w1.id, tabs: [logs] }]);
+  }
+  assert.deepEqual(tree(layout([])).view('tabs').windows, []);
+});
+
 test('a changing layout aborts close before any mutation', async () => {
   let index = 0;
   const terminal = { listTerminals: async () => index++ ? layout([a, b]) : layout([a]) };

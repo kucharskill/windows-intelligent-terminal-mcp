@@ -86,10 +86,20 @@ export function tree(snapshot) {
       });
       return { ...data, windows: summaries };
     }
-    const items = { tabs, panes }[kind].filter(inside).map(n => ({
-      ...describe(n), ...(n.parent && { path: n.path }),
-    }));
-    return { ...data, [kind]: items };
+    if (kind === 'tabs') {
+      const groups = [];
+      for (const w of windows) {
+        const cards = w.children.filter(inside).map(t => ({
+          id: t.id,
+          ...(t.fields.title && { title: t.fields.title }),
+          panes: t.children.length,
+          ...(t.fields.is_active && { is_active: true }),
+        }));
+        if (cards.length) groups.push({ id: w.id, tabs: cards });
+      }
+      return { ...data, windows: groups };
+    }
+    return { ...data, panes: panes.filter(inside).map(n => ({ ...describe(n), path: n.path })) };
   }
   return { windows, tabs, panes, find, view };
 }
